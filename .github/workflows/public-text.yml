@@ -1,0 +1,19 @@
+# Runs the shared public-text check on every pull request: it reads the text the pull request would
+# publish (the lines its diff adds, the paths it touches, its title and body, and its commit messages)
+# and is red when any of them holds text a public repository must not. The check, its patterns and its
+# rules are birdtable/.github's .github/workflows/public-text.yml, read at the full sha pinned below, so
+# what go-socket is checked for changes only when that pin moves. A file of its own, so that an edit to
+# the title or body runs this check again and nothing else. It holds no secret, and its token reads the
+# repository's contents alone. Never under pull_request_target.
+name: public-text
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  public-text:
+    uses: birdtable/.github/.github/workflows/public-text.yml@10f63ab391174f9c2422200d64c53e75faa1af1e
