@@ -7,7 +7,7 @@ Thanks for helping. Issues and pull requests are both welcome.
 The checks need Go and nothing else: every tool is pinned in its own modfile under `tools/`.
 
 ```sh
-go tool -modfile=tools/task.mod task hooks      # once per clone: installs the pre-push hook
+go tool -modfile=tools/task.mod task hooks      # once per clone: git runs hooks/pre-push as the tree has it
 go tool -modfile=tools/task.mod task pre-commit # quick: format, build, vet, the second consumer's tests
 go tool -modfile=tools/task.mod task pre-push   # what the hook runs: race tests, lint, API check and more
 ```

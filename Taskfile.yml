@@ -65,11 +65,16 @@ vars:
   API_SYSTEMS: darwin linux windows
 
 tasks:
+  # hooks points the clone's core.hooksPath at hooks, the folder committed beside this file, in
+  # place of copying hooks/pre-push into the clone's own hooks folder: git runs the hook as the
+  # tree has it, so a changed committed hook runs at the next push with nothing copied again.
+  # The path is relative, and git takes it from the top of the work tree it runs a hook in, so it
+  # holds for every worktree of the clone. hooks/pre-push is 100755 in git, so a checkout makes it
+  # runnable.
   hooks:
-    desc: Install the pre-push hook into this clone.
+    desc: Point this clone's hooks at the committed hooks folder, so the pre-push hook runs as the tree has it.
     cmds:
-      - cp hooks/pre-push "$(git rev-parse --git-path hooks)/pre-push"
-      - chmod +x "$(git rev-parse --git-path hooks)/pre-push"
+      - git config core.hooksPath hooks
 
   # Each tier reads the second it starts, and pre-commit and pre-push the 1-minute load
   # before it, in vars of its own, and hands them to budget, its last step; release, which
