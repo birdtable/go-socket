@@ -14,6 +14,10 @@ go tool -modfile=tools/task.mod task pre-push   # what the hook runs: race tests
 
 `go test ./...` runs the tests alone.
 
+Git runs the hooks folder as the checked-out tree has it, so a hook a branch adds there runs when you
+check that branch out, merge it or rebase it. Check out a pull request from outside only in a clone where
+`task hooks` has not run, or read it on GitHub.
+
 ## Pull requests
 
 - Keep a pull request to one change, and say in its description what it changes and why.
