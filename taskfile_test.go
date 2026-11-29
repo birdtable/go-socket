@@ -146,6 +146,27 @@ func TestHooksRunsTheHookAsTheTreeHasItAtTheNextPush(t *testing.T) {
 	}
 }
 
+// TestTheHooksFolderHoldsPrePushAlone reads hooks, the folder task hooks points the clone's
+// core.hooksPath at, and wants pre-push in it and nothing else. git runs any hook in that folder as
+// the checked-out tree has it, so a file a branch adds there, such as hooks/post-checkout, runs its
+// code when that branch is checked out, merged or rebased in a clone where task hooks ran. This test
+// runs on CI, so a pull request that adds one is red before anyone checks it out.
+// What it costs when this fails: a branch runs code of its own in a clone that only checked it out.
+func TestTheHooksFolderHoldsPrePushAlone(t *testing.T) {
+	t.Parallel()
+	entries, err := os.ReadDir("hooks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if want := []string{"pre-push"}; !slices.Equal(names, want) {
+		t.Errorf("hooks holds %q, and want %q alone: git runs every hook there as the checked-out tree has it", names, want)
+	}
+}
+
 // writeHook writes tree's hooks/pre-push as a shell script running body, runnable by its owner.
 func writeHook(t *testing.T, tree, body string) {
 	t.Helper()
