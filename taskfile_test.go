@@ -112,12 +112,12 @@ func TestHooksRunsTheHookAsTheTreeHasItAtTheNextPush(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			tree, remote := filepath.Join(root, "tree"), filepath.Join(root, "remote.git")
+			tree := filepath.Join(root, "tree")
 			copyTree(t, tree)
 			writeHook(t, tree, "exit 0")
-			git(t, root, exec.CommandContext(t.Context(), "git", "init", "-q", "--bare", remote))
+			git(t, root, exec.CommandContext(t.Context(), "git", "init", "-q", "--bare", "remote.git"))
 			git(t, tree, exec.CommandContext(t.Context(), "git", "init", "-q"))
-			commitAll(t, tree, "the tree")
+			commitAll(t, tree)
 			if c.hooks {
 				cmd := goTask(t, bin, "--silent", "hooks")
 				cmd.Dir = tree
@@ -127,8 +127,8 @@ func TestHooksRunsTheHookAsTheTreeHasItAtTheNextPush(t *testing.T) {
 				}
 			}
 			writeHook(t, tree, "echo '"+hookRefused+"' >&2\nexit 1")
-			commitAll(t, tree, "the hook refuses")
-			push := exec.CommandContext(t.Context(), "git", "push", "-q", remote, "HEAD:refs/heads/main")
+			commitAll(t, tree)
+			push := exec.CommandContext(t.Context(), "git", "push", "-q", "../remote.git", "HEAD:refs/heads/main")
 			push.Dir = tree
 			isolate(push)
 			out, err := push.CombinedOutput()
@@ -158,11 +158,11 @@ func writeHook(t *testing.T, tree, body string) {
 	}
 }
 
-// commitAll commits everything in the repository at dir, with msg, as a test author.
-func commitAll(t *testing.T, dir, msg string) {
+// commitAll commits everything in the repository at dir as a test author.
+func commitAll(t *testing.T, dir string) {
 	t.Helper()
 	git(t, dir, exec.CommandContext(t.Context(), "git", "add", "-A"))
-	git(t, dir, exec.CommandContext(t.Context(), "git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", msg))
+	git(t, dir, exec.CommandContext(t.Context(), "git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "a commit"))
 }
 
 // upToDate is the line go-task says when it skips fmt.
