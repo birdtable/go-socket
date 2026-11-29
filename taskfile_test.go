@@ -3,6 +3,7 @@ package gosocket_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"go/parser"
 	"go/token"
@@ -85,6 +86,83 @@ func TestSecretsFailsWhereTheTreeHasNoHistoryOfItsOwn(t *testing.T) {
 			}
 		})
 	}
+}
+
+// hookRefused is the line the changed hook TestHooksRunsTheHookAsTheTreeHasItAtTheNextPush commits
+// says as it refuses the push.
+const hookRefused = "the changed pre-push hook in the tree refused the push" // no quote mark: the hook says it in ''
+
+// TestHooksRunsTheHookAsTheTreeHasItAtTheNextPush runs hooks, as Taskfile.yml has it, in a copy of
+// this tree committed in a repository of its own whose pre-push hook passes, then commits a changed
+// hook that refuses the push and says so, and pushes to a bare repository beside it. After hooks
+// the push runs the changed hook and is refused, and nothing is in the clone's own hooks folder; in
+// a copy where hooks never ran, no hook runs and the push goes through.
+// What it costs when this fails: a clone runs the pre-push hook it copied once, so a check the tree
+// later adds to the hook is never run before a push, or no hook runs at all.
+func TestHooksRunsTheHookAsTheTreeHasItAtTheNextPush(t *testing.T) {
+	t.Parallel()
+	bin := taskBin(t)
+	for _, c := range []struct {
+		name  string
+		hooks bool
+	}{
+		{"after task hooks", true},
+		{"with no task hooks", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			tree := filepath.Join(root, "tree")
+			copyTree(t, tree)
+			writeHook(t, tree, "exit 0")
+			git(t, root, exec.CommandContext(t.Context(), "git", "init", "-q", "--bare", "remote.git"))
+			git(t, tree, exec.CommandContext(t.Context(), "git", "init", "-q"))
+			commitAll(t, tree)
+			if c.hooks {
+				cmd := goTask(t, bin, "--silent", "hooks")
+				cmd.Dir = tree
+				isolate(cmd)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("task hooks: %v:\n%s", err, out)
+				}
+			}
+			writeHook(t, tree, "echo '"+hookRefused+"' >&2\nexit 1")
+			commitAll(t, tree)
+			push := exec.CommandContext(t.Context(), "git", "push", "-q", "../remote.git", "HEAD:refs/heads/main")
+			push.Dir = tree
+			isolate(push)
+			out, err := push.CombinedOutput()
+			refused := err != nil && bytes.Contains(out, []byte(hookRefused))
+			switch {
+			case c.hooks && !refused:
+				t.Fatalf("%s: a push once the committed hook refuses: %v, and want it refused by that hook, saying %q:\n%s", c.name, err, hookRefused, out)
+			case !c.hooks && err != nil:
+				t.Fatalf("%s: a push: %v, and want it to go through with no hook run:\n%s", c.name, err, out)
+			}
+			if _, err := os.Lstat(filepath.Join(tree, ".git", "hooks", "pre-push")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("%s: the clone's own hooks folder holds pre-push (%v), and want nothing copied there", c.name, err)
+			}
+		})
+	}
+}
+
+// writeHook writes tree's hooks/pre-push as a shell script running body, runnable by its owner.
+func writeHook(t *testing.T, tree, body string) {
+	t.Helper()
+	path := filepath.Join(tree, "hooks", "pre-push")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o700); err != nil { // WriteFile keeps the mode of a file already there
+		t.Fatal(err)
+	}
+}
+
+// commitAll commits everything in the repository at dir as a test author.
+func commitAll(t *testing.T, dir string) {
+	t.Helper()
+	git(t, dir, exec.CommandContext(t.Context(), "git", "add", "-A"))
+	git(t, dir, exec.CommandContext(t.Context(), "git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "a commit"))
 }
 
 // upToDate is the line go-task says when it skips fmt.

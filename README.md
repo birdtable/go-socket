@@ -28,7 +28,7 @@ nothing between visits and answer only the people they mean to.
 go get github.com/birdtable/go-socket@latest
 ```
 
-go-socket needs Go 1.27.1 or later. It brings these modules with it, each for one job:
+go-socket needs Go 1.27.4 or later. It brings these modules with it, each for one job:
 
 - `github.com/coreos/go-systemd/v22`, whose `activation` package `listen` uses on Linux to take
   the sockets systemd passes.
