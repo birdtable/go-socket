@@ -7,6 +7,10 @@
 # ends cancelled with no step run; it wants a rerun, not a debug.
 name: release-tier
 
+# The run is named by what it proves, its tag and its sha, since GitHub shows the head of the ref it
+# was dispatched on, which is not the sha a run was given.
+run-name: release-tier ${{ inputs.version }} at ${{ inputs.sha }}
+
 on:
   workflow_dispatch:
     inputs:
@@ -63,6 +67,7 @@ jobs:
             echo "the checkout is $head, and the run was asked for $SHA: give the full sha"
             exit 1
           fi
+          echo "the release tier runs at $head"
       # The tier through the pinned go-task, as a person runs it: every member, none skipped.
       - name: release
         env:

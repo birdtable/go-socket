@@ -34,9 +34,9 @@ type Options struct {
 	// a body slowly is cut off. Zero sets none, as Serve did before. Below
 	// zero is refused by name.
 	ReadTimeout time.Duration
-	// MaxHeaderBytes, when set, is the most bytes of a request's headers the
-	// server reads, as http.Server's: a larger one is answered 431. Zero
-	// keeps net/http's own, 1 MiB. Below zero is refused by name.
+	// MaxHeaderBytes, when set, is http.Server's limit on a request's headers,
+	// request line included: net/http reads up to 4096 bytes more before it
+	// answers 431. Zero keeps net/http's own, 1 MiB. Below zero is refused by name.
 	MaxHeaderBytes int
 	// ConnContext, when set, adds to each connection's context on every
 	// listener, before the listener's own: what a program's check of its peer

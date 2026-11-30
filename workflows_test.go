@@ -74,6 +74,8 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 		{"checks out the sha asked for", `ref: \$\{\{ inputs\.sha \}\}`},
 		{"checks the checkout is that sha", `"\$head" != "\$SHA"`},
 		{"runs the release tier through go-task", `task release VERSION="\$VERSION"`},
+		{"names its run by the tag and the sha", `(?m)^run-name: release-tier \$\{\{ inputs\.version \}\} at \$\{\{ inputs\.sha \}\}$`},
+		{"prints the sha it runs at", `echo "the release tier runs at \$head"`},
 	} {
 		if !regexp.MustCompile(want.re).MatchString(text) {
 			t.Errorf("release-tier.yml: it does not hold that it %s (/%s/)", want.what, want.re)
