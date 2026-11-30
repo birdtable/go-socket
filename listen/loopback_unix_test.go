@@ -8,6 +8,10 @@ import (
 	"testing"
 )
 
+// localOptions are the options a socket's listener is given alongside LoopbackOnly, so the two listeners
+// compared are made alike: the mode, which a pipe has no option for.
+func localOptions() []ListenOption { return []ListenOption{SocketMode(0o600)} }
+
 // accessOf says who may reach the local listener l: the socket's mode and its group.
 func accessOf(t *testing.T, l *Listener) string {
 	t.Helper()

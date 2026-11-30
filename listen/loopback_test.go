@@ -142,12 +142,12 @@ func TestLoopbackOnlyResolvesLocalhostOnceAndBindsTheCheckedIP(t *testing.T) {
 // the network.
 func TestLoopbackOnlyChangesNothingForASocketPathOrAPipeName(t *testing.T) {
 	t.Parallel()
-	plain, err := Listen(soon(t), local(t), SocketMode(0o600))
+	plain, err := Listen(soon(t), local(t), localOptions()...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer plain.Close()
-	l, err := Listen(soon(t), local(t), LoopbackOnly(), SocketMode(0o600))
+	l, err := Listen(soon(t), local(t), append(localOptions(), LoopbackOnly())...)
 	if err != nil {
 		t.Fatal(err)
 	}
