@@ -11,14 +11,12 @@ import (
 // lookupFunc is how a name is resolved for LoopbackOnly: one call, under Listen's ctx.
 type lookupFunc func(ctx context.Context, host string) ([]netip.Addr, error)
 
-// resolve is the system's own lookup.
 func resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 }
 
 // loopbackAddr is addr with its host replaced by the loopback IP to bind, or
-// why not: an error wrapping ErrNotLoopback. A name is resolved once and each
-// answer must be loopback; IPv4 is chosen first when both are.
+// an error wrapping ErrNotLoopback. Only localhost is resolved, once.
 func loopbackAddr(ctx context.Context, addr string, lookup lookupFunc) (string, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -33,7 +31,11 @@ func loopbackAddr(ctx context.Context, addr string, lookup lookupFunc) (string, 
 		}
 		return addr, nil
 	}
-	ips, err := lookup(ctx, strings.TrimSuffix(host, "."))
+	// Any other name is refused before a lookup.
+	if !strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
+		return "", fmt.Errorf("%w: %q is not a loopback IP or localhost", ErrNotLoopback, host)
+	}
+	ips, err := lookup(ctx, "localhost")
 	if err != nil {
 		return "", fmt.Errorf("%w: %q does not resolve: %w", ErrNotLoopback, host, err)
 	}
@@ -46,7 +48,7 @@ func loopbackAddr(ctx context.Context, addr string, lookup lookupFunc) (string, 
 		if !ip.IsLoopback() {
 			return "", fmt.Errorf("%w: %q resolves to %s", ErrNotLoopback, host, ip)
 		}
-		if ip.Is4() {
+		if ip.Is4() && !pick.Is4() {
 			pick = ip
 		}
 	}

@@ -18,13 +18,11 @@ import (
 // and nothing is made.
 //
 // A TCP address is bound as given, with no check, unless LoopbackOnly is
-// given: then its host must be loopback, as that option says, and the
-// listener is bound to the IP that was checked. Of the other options a TCP
-// address ignores each.
+// given (that option says what is checked); its other options are ignored.
 //
 // ctx bounds what Listen waits on: the one connection it makes to a socket
-// at its path, to ask whether a program answers there, the one lookup
-// LoopbackOnly makes of a name, and the TCP listen.
+// at its path, to ask whether a program answers there, LoopbackOnly's one
+// lookup, and the TCP listen.
 // The span is the caller's, so a ctx with no deadline is refused, naming the
 // deadline, and nothing is made.
 //

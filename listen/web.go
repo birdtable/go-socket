@@ -77,9 +77,9 @@ var ErrPipeName = errors.New(`a pipe's name on Windows is \\.\pipe\ and then a n
 var ErrNoAddress = errors.New("no address: give Listen a socket's path or a TCP address")
 
 // ErrNotLoopback is a TCP address LoopbackOnly refuses: its host is not a
-// loopback IP, or is a name with an answer that is not loopback, or is
-// missing, which listens on every interface. Nothing is bound.
-var ErrNotLoopback = errors.New("the address is not loopback: LoopbackOnly takes a loopback IP, or a name whose every answer is one")
+// loopback IP or localhost, or is localhost with an answer that is not
+// loopback, or is missing, which listens on every interface. Nothing is bound.
+var ErrNotLoopback = errors.New("the address is not loopback: LoopbackOnly takes a loopback IP, or localhost with every answer a loopback one")
 
 // ErrLockNotAFile is a lock file's name that is not a plain file: a symbolic
 // link, a folder, or anything else. Listen
@@ -136,15 +136,15 @@ func joined(err, cerr error) error {
 type ListenOption func(*listen)
 
 // LoopbackOnly makes a TCP listener of this machine alone. The host of the
-// address must be a loopback IP (127.0.0.1, ::1), or a name, localhost among
-// them, every one of whose answers is loopback: the name is resolved once,
-// under Listen's ctx, and the listener is bound to the IP that was checked,
-// IPv4 first when both are loopback, so a second lookup never lands on
-// another address. A host that is any other IP, a name with an answer that is
-// not loopback, a name that does not resolve, or no host at all (which
-// listens on every interface) is refused with an error that wraps
-// ErrNotLoopback, and nothing is bound. It changes nothing for a socket's
-// path or a pipe's name, which are local by construction.
+// address must be a loopback IP (127.0.0.1, ::1), or localhost, in any case
+// and with a trailing dot, every one of whose answers is loopback: it is
+// resolved once, under Listen's ctx, and the listener is bound to the IP that
+// was checked, the first IPv4 answer or else the first, so a second lookup
+// never lands on another address. Any other name is refused before a lookup,
+// as is any other IP, a localhost answer that is not loopback or that does
+// not resolve, and no host at all (which listens on every interface): the
+// error wraps ErrNotLoopback, and nothing is bound. A socket's path or a
+// pipe's name, local by construction, is unchanged.
 func LoopbackOnly() ListenOption { return func(l *listen) { l.loopback = true } }
 
 // SocketMode is the socket's mode: 0660 lets SocketGroup's members connect.
