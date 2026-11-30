@@ -17,14 +17,15 @@ import (
 func planted(addrs ...string) (ListenOption, *int) {
 	var asked int
 	return func(l *listen) {
-		l.lookup = func(_ context.Context, _ string) ([]netip.Addr, error) {
+		f := lookupFunc(func(_ context.Context, _ string) ([]netip.Addr, error) {
 			asked++
 			var out []netip.Addr
 			for _, a := range addrs {
 				out = append(out, netip.MustParseAddr(a))
 			}
 			return out, nil
-		}
+		})
+		l.lookup = &f
 	}, &asked
 }
 

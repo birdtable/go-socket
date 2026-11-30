@@ -33,7 +33,8 @@ type listen struct {
 	evenIfBusy bool
 	// loopback says LoopbackOnly was given: it means nothing for a pipe.
 	loopback bool
-	lookup   lookupFunc
+	// lookup is a test seam, a pointer so that listen stays comparable, as it was.
+	lookup *lookupFunc
 }
 
 // listenLocal is a named pipe of the program's own at the name addr, by

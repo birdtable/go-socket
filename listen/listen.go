@@ -210,7 +210,7 @@ func Listen(ctx context.Context, addr string, opts ...ListenOption) (*Listener, 
 			var err error
 			lookup := lookupFunc(resolve)
 			if o.lookup != nil && testing.Testing() {
-				lookup = o.lookup
+				lookup = *o.lookup
 			}
 			if bind, err = loopbackAddr(ctx, addr, lookup); err != nil {
 				return nil, err

@@ -42,7 +42,7 @@ type listen struct {
 	loopback bool
 	// lookup is set by a test alone, and Listen uses it only under
 	// testing.Testing(): the lookup of a name LoopbackOnly makes.
-	lookup lookupFunc
+	lookup *lookupFunc
 	// probe is set by a test alone, and Listen runs it only under
 	// testing.Testing(): last of what the socket is given before it listens.
 	probe func(path string) error
