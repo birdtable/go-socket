@@ -31,6 +31,8 @@ type listen struct {
 	modeSet    bool
 	group      string
 	evenIfBusy bool
+	// loopback says LoopbackOnly was given: it means nothing for a pipe.
+	loopback bool
 }
 
 // listenLocal is a named pipe of the program's own at the name addr, by

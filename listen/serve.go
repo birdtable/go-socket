@@ -10,8 +10,10 @@ import (
 )
 
 // Options say when Serve returns, and how long each wait it makes lasts.
-// Every span is the caller's: Serve has no number of its own, and refuses a
-// span at zero or below, by its name, before it serves anything.
+// Every span is the caller's: Serve has no number of its own, and refuses
+// each of the three it requires at zero or below, by its name, before it
+// serves anything. The two optional fields, ReadTimeout and MaxHeaderBytes,
+// are refused below zero by name; at zero they leave the server as it was.
 type Options struct {
 	// Idle, when set, ends Serve once its span has passed with nothing held:
 	// systemd starts the program again on the next request. Nil serves until
@@ -27,6 +29,15 @@ type Options struct {
 	// KeepAlive is how long a connection with no request in it stays open
 	// between requests, as http.Server's IdleTimeout. Required.
 	KeepAlive time.Duration
+	// ReadTimeout, when set, is how long a connection may take to send a
+	// whole request, its body included, as http.Server's: a caller that sends
+	// a body slowly is cut off. Zero sets none, as Serve did before. Below
+	// zero is refused by name.
+	ReadTimeout time.Duration
+	// MaxHeaderBytes, when set, is the most bytes of a request's headers the
+	// server reads, as http.Server's: a larger one is answered 431. Zero
+	// keeps net/http's own, 1 MiB. Below zero is refused by name.
+	MaxHeaderBytes int
 	// ConnContext, when set, adds to each connection's context on every
 	// listener, before the listener's own: what a program's check of its peer
 	// reads, such as the connection itself. It must build on the ctx it is
@@ -34,8 +45,8 @@ type Options struct {
 	ConnContext func(ctx context.Context, c net.Conn) context.Context
 }
 
-// spans is every span o must give, each over zero, by its name: nil when
-// each is.
+// spans is every span o must give, each over zero, and the two optional fields
+// not below zero, by their names: nil when each is.
 func (o Options) spans() error {
 	var errs []error
 	for _, s := range []struct {
@@ -49,6 +60,12 @@ func (o Options) spans() error {
 		if s.d <= 0 {
 			errs = append(errs, fmt.Errorf("listen.Serve: %s is %v, and must be over zero: the span is the caller's", s.name, s.d))
 		}
+	}
+	if o.ReadTimeout < 0 {
+		errs = append(errs, fmt.Errorf("listen.Serve: Options.ReadTimeout is %v, and must not be below zero: zero sets none", o.ReadTimeout))
+	}
+	if o.MaxHeaderBytes < 0 {
+		errs = append(errs, fmt.Errorf("listen.Serve: Options.MaxHeaderBytes is %d, and must not be below zero: zero keeps net/http's", o.MaxHeaderBytes))
 	}
 	if o.Idle != nil {
 		if o.Idle.after <= 0 {
@@ -82,7 +99,7 @@ func Serve(ctx context.Context, ls []*Listener, handler func(*Listener) http.Han
 		if o.Idle != nil {
 			h = o.Idle.Handler(h)
 		}
-		srv := &http.Server{Handler: h, ReadHeaderTimeout: o.ReadHeaderTimeout, IdleTimeout: o.KeepAlive, ConnContext: connContext(o.ConnContext, l.ConnContext)}
+		srv := &http.Server{Handler: h, ReadHeaderTimeout: o.ReadHeaderTimeout, ReadTimeout: o.ReadTimeout, IdleTimeout: o.KeepAlive, MaxHeaderBytes: o.MaxHeaderBytes, ConnContext: connContext(o.ConnContext, l.ConnContext)}
 		servers = append(servers, srv)
 		go func() { failed <- srv.Serve(l) }()
 	}

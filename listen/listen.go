@@ -16,8 +16,14 @@ import (
 // path or anything else starting \ on Windows, is refused with ErrPipeName,
 // and nothing is made.
 //
+// A TCP address is bound as given, with no check, unless LoopbackOnly is
+// given: then its host must be loopback, as that option says, and the
+// listener is bound to the IP that was checked. Of the other options a TCP
+// address ignores each.
+//
 // ctx bounds what Listen waits on: the one connection it makes to a socket
-// at its path, to ask whether a program answers there, and the TCP listen.
+// at its path, to ask whether a program answers there, the one lookup
+// LoopbackOnly makes of a name, and the TCP listen.
 // The span is the caller's, so a ctx with no deadline is refused, naming the
 // deadline, and nothing is made.
 //
@@ -193,16 +199,23 @@ func Listen(ctx context.Context, addr string, opts ...ListenOption) (*Listener, 
 	if _, ok := ctx.Deadline(); !ok {
 		return nil, fmt.Errorf("listen.Listen(%q): ctx has no deadline: the span Listen waits on is the caller's, so give ctx one", addr)
 	}
+	o := listen{mode: 0o600}
+	for _, opt := range opts {
+		opt(&o)
+	}
 	if !isLocal(addr) {
-		l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+		bind := addr
+		if o.loopback {
+			var err error
+			if bind, err = loopbackAddr(ctx, addr); err != nil {
+				return nil, err
+			}
+		}
+		l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", bind)
 		if err != nil {
 			return nil, err
 		}
 		return &Listener{Listener: l, name: addr}, nil
-	}
-	o := listen{mode: 0o600}
-	for _, opt := range opts {
-		opt(&o)
 	}
 	l, err := listenLocal(ctx, addr, o)
 	if err != nil {

@@ -76,6 +76,11 @@ var ErrPipeName = errors.New(`a pipe's name on Windows is \\.\pipe\ and then a n
 // nor a TCP address: nothing is made.
 var ErrNoAddress = errors.New("no address: give Listen a socket's path or a TCP address")
 
+// ErrNotLoopback is a TCP address LoopbackOnly refuses: its host is not a
+// loopback IP, or is a name with an answer that is not loopback, or is
+// missing, which listens on every interface. Nothing is bound.
+var ErrNotLoopback = errors.New("the address is not loopback: LoopbackOnly takes a loopback IP, or a name whose every answer is one")
+
 // ErrLockNotAFile is a lock file's name that is not a plain file: a symbolic
 // link, a folder, or anything else. Listen
 // refuses it, leaves it as it is, and makes nothing where a link points.
@@ -122,11 +127,25 @@ func joined(err, cerr error) error {
 	return errors.Join(err, cerr)
 }
 
-// ListenOption is one way a socket of the program's own differs from the
-// default: 0600, and its writer's group.
+// ListenOption is one way a listener of the program's own differs from the
+// default: a socket's 0600 and its writer's group, or a TCP address that is
+// any. One option, LoopbackOnly, is read for a TCP address; the others are
+// a socket's alone, and a TCP address given one ignores it.
 // Each system's file declares listen, the options as given, with the fields
 // its own listener reads.
 type ListenOption func(*listen)
+
+// LoopbackOnly makes a TCP listener of this machine alone. The host of the
+// address must be a loopback IP (127.0.0.1, ::1), or a name, localhost among
+// them, every one of whose answers is loopback: the name is resolved once,
+// under Listen's ctx, and the listener is bound to the IP that was checked,
+// IPv4 first when both are loopback, so a second lookup never lands on
+// another address. A host that is any other IP, a name with an answer that is
+// not loopback, a name that does not resolve, or no host at all (which
+// listens on every interface) is refused with an error that wraps
+// ErrNotLoopback, and nothing is bound. It changes nothing for a socket's
+// path or a pipe's name, which are local by construction.
+func LoopbackOnly() ListenOption { return func(l *listen) { l.loopback = true } }
 
 // SocketMode is the socket's mode: 0660 lets SocketGroup's members connect.
 // The mode must let its owner write (0200): Listen dials the socket to prove
