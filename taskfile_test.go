@@ -893,6 +893,26 @@ func TestTheBudgetHoldsEachTier(t *testing.T) {
 		})
 	}
 
+	// A hosted runner (GITHUB_ACTIONS set) has no budget on any host, the one the budgets name
+	// included: the time is printed and the tier passes whatever it took, as gate/budgets.yaml says.
+	for _, c := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"release 1000 s ago on a hosted runner", end("release", 1000, ""), `(?m)^release took [0-9]+ s; no budget for this kind of host \([a-z0-9]+-[a-z0-9]+\), so none applies\r?$`},
+		{"pre-commit 1000 s ago at load 1 on a hosted runner", end("pre-commit", 1000, "1"), `(?m)^pre-commit took [0-9]+ s; no budget for this kind of host \([a-z0-9]+-[a-z0-9]+\), so none applies\r?$`},
+		{"pre-push on a hosted runner", []string{"pre-push"}, noRow},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			out, err := r.run(t, r.folder(t, r.here, ""), c.args, "GITHUB_ACTIONS=true")
+			if err != nil || !regexp.MustCompile(c.want).Match(out) {
+				t.Fatalf("task %s with GITHUB_ACTIONS set: %v, and want it to pass saying no budget applies:\n%s", strings.Join(c.args, " "), err, out)
+			}
+		})
+	}
+
 	// The caller's variables, each in its environment and on its command line, where go-task takes
 	// them over its special ones, as {{.TASK}}.
 	t.Run("an environment that names the measures", func(t *testing.T) {

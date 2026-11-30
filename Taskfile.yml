@@ -227,7 +227,7 @@ tasks:
           load={{shellQuote .LOAD}}
           case "$tier" in pre-commit|pre-push|release) ;; *) echo "budget: TIER is '$tier', and wants pre-commit, pre-push or release" >&2; exit 1 ;; esac
           here='{{OS}}-{{ARCH}}'
-          if grep -Eq "^host: $here[[:space:]]*\$" gate/budgets.yaml; then
+          if [ -z "${GITHUB_ACTIONS:-}" ] && grep -Eq "^host: $here[[:space:]]*\$" gate/budgets.yaml; then
             row="$tier-budget"
           elif [ "$tier" = release ] && [ -z "${GITHUB_ACTIONS:-}" ] && { [ "$here" = linux-amd64 ] || [ "$here" = windows-amd64 ]; }; then
             row=release-budget-session
