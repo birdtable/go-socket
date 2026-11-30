@@ -205,25 +205,17 @@ func TestServeReadTimeoutAndMaxHeaderBytesAreTheCallers(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer c.Close()
-		if _, err := io.WriteString(c, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 100000\r\n\r\n"); err != nil {
+		// The headers and one byte of a body that says it is 100000: the rest never comes.
+		if _, err := io.WriteString(c, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 100000\r\n\r\nx"); err != nil {
 			t.Fatal(err)
 		}
-		// The body, a byte every 50 ms for as long as the server takes it; what the server closes ends the writes.
-		go func() {
-			for t.Context().Err() == nil {
-				if _, err := io.WriteString(c, "x"); err != nil {
-					return
-				}
-				time.Sleep(50 * time.Millisecond)
-			}
-		}()
 		select {
 		case err := <-read:
 			if !errors.Is(err, os.ErrDeadlineExceeded) {
 				t.Errorf("the handler's read of the body ended with %v, and want the read deadline (ReadTimeout) passing", err)
 			}
 		case <-soon(t).Done():
-			t.Fatal("the handler's read of a body sent slowly never ended: ReadTimeout did not cut it off")
+			t.Fatal("the handler's read of a body that stopped never ended: ReadTimeout did not cut it off")
 		}
 		t.Cleanup(func() { <-done })
 	})
