@@ -22,16 +22,13 @@ func loopbackAddr(ctx context.Context, addr string, lookup lookupFunc) (string, 
 	if err != nil {
 		return "", fmt.Errorf("%w: %q: %w", ErrNotLoopback, addr, err)
 	}
-	if host == "" {
-		return "", fmt.Errorf("%w: %q has no host, which listens on every interface", ErrNotLoopback, addr)
-	}
 	if ip, err := netip.ParseAddr(host); err == nil {
 		if !ip.IsLoopback() {
 			return "", fmt.Errorf("%w: %s", ErrNotLoopback, ip)
 		}
 		return addr, nil
 	}
-	// Any other name is refused before a lookup.
+	// Any other name is refused before a lookup, an empty host (every interface) with them.
 	if !strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
 		return "", fmt.Errorf("%w: %q is not a loopback IP or localhost", ErrNotLoopback, host)
 	}
