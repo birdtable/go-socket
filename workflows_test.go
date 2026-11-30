@@ -1,0 +1,87 @@
+package gosocket_test
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// workflowText is the text of a workflow file, its comments left out.
+func workflowText(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(".github", "workflows", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for line := range strings.Lines(string(raw)) {
+		if code, _, _ := strings.Cut(line, " #"); !strings.HasPrefix(strings.TrimSpace(line), "#") {
+			b.WriteString(strings.TrimRight(code, "\r\n") + "\n")
+		}
+	}
+	return b.String()
+}
+
+// TestEveryWorkflowIsPinnedReadOnlyAndHoldsNoSecret holds each workflow in .github/workflows to the
+// shape a public library's CI keeps: every action it uses is pinned by a full commit sha, its token
+// reads the repository's contents alone, it takes no secret, and it never runs under
+// pull_request_target, which would hand a pull request's code a token.
+//
+// What it costs when this fails: a moved tag of an action runs other code in CI, or a pull request
+// runs with a token that writes.
+func TestEveryWorkflowIsPinnedReadOnlyAndHoldsNoSecret(t *testing.T) {
+	t.Parallel()
+	files, err := filepath.Glob(filepath.Join(".github", "workflows", "*.yml"))
+	if err != nil || len(files) < 2 {
+		t.Fatalf("workflows: %v, %v, and want test.yml, public-text.yml and release-tier.yml at least", files, err)
+	}
+	pinned := regexp.MustCompile(`@[0-9a-f]{40}\b`)
+	for _, f := range files {
+		name := filepath.Base(f)
+		text := workflowText(t, name)
+		for line := range strings.Lines(text) {
+			if _, uses, ok := strings.Cut(line, "uses:"); ok && !pinned.MatchString(uses) {
+				t.Errorf("%s: %q is not pinned by a full commit sha", name, strings.TrimSpace(line))
+			}
+		}
+		if !regexp.MustCompile(`(?m)^permissions:\n  contents: read\n`).MatchString(text) {
+			t.Errorf("%s: its top-level permissions are not contents: read alone", name)
+		}
+		if strings.Contains(text, "write") || strings.Contains(text, "pull_request_target") || strings.Contains(text, "secrets.") {
+			t.Errorf("%s: it names write, pull_request_target or a secret", name)
+		}
+	}
+}
+
+// TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing holds release-tier.yml to
+// its job: started by hand alone, with the full sha and the tag as required inputs; the checkout is
+// that sha; one job each on Linux, Windows and macOS runs go tool task release; one run of a sha at
+// a time; nothing is published.
+//
+// What it costs when this fails: the release tier runs at a commit other than the one a run says
+// it proved, on fewer systems than a tag claims, on a push or a pull request, or publishes a tag.
+func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *testing.T) {
+	t.Parallel()
+	text := workflowText(t, "release-tier.yml")
+	for _, want := range []struct{ what, re string }{
+		{"starts by hand alone", `(?m)^on:\n  workflow_dispatch:\n    inputs:\n`},
+		{"takes the sha as a required input", `(?m)^      sha:\n(?:        .*\n)*?        required: true\n`},
+		{"takes the tag as a required input", `(?m)^      version:\n(?:        .*\n)*?        required: true\n`},
+		{"is one run of a sha at a time", `(?m)^concurrency:\n  group: release-tier-\$\{\{ inputs\.sha \}\}\n  cancel-in-progress: false\n`},
+		{"runs on Linux, Windows and macOS", `(?m)^        os: \[ubuntu-latest, windows-latest, macos-latest\]\n`},
+		{"checks out the sha asked for", `ref: \$\{\{ inputs\.sha \}\}`},
+		{"checks the checkout is that sha", `"\$head" != "\$SHA"`},
+		{"runs the release tier through go-task", `task release VERSION="\$VERSION"`},
+	} {
+		if !regexp.MustCompile(want.re).MatchString(text) {
+			t.Errorf("release-tier.yml: it does not hold that it %s (/%s/)", want.what, want.re)
+		}
+	}
+	for _, bad := range []string{"push:", "pull_request", "schedule:", "gh release", "git push", "git tag", "gh api", "upload-artifact", "continue-on-error", "cancel-in-progress: true"} {
+		if strings.Contains(text, bad) {
+			t.Errorf("release-tier.yml names %q: it starts on more than a hand, or publishes", bad)
+		}
+	}
+}
