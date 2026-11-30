@@ -13,29 +13,26 @@ import (
 	"time"
 )
 
-// planted makes Listen's one lookup of a name answer addrs, and counts the lookups. Nothing here runs in
-// parallel with another test that plants: the lookup is the package's, one at a time.
-func planted(t *testing.T, addrs ...string) *int {
-	t.Helper()
+// planted is an option that makes Listen's lookup of a name answer addrs, and counts the lookups.
+func planted(addrs ...string) (ListenOption, *int) {
 	var asked int
-	old := lookupIP
-	lookupIP = func(_ context.Context, _ string) ([]netip.Addr, error) {
-		asked++
-		var out []netip.Addr
-		for _, a := range addrs {
-			out = append(out, netip.MustParseAddr(a))
+	return func(l *listen) {
+		l.lookup = func(_ context.Context, _ string) ([]netip.Addr, error) {
+			asked++
+			var out []netip.Addr
+			for _, a := range addrs {
+				out = append(out, netip.MustParseAddr(a))
+			}
+			return out, nil
 		}
-		return out, nil
-	}
-	t.Cleanup(func() { lookupIP = old })
-	return &asked
+	}, &asked
 }
 
 // A port nothing listens on now, to name in an address Listen must refuse: after the refusal, binding it
 // still works, so Listen bound nothing.
 func freePort(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,16 +49,17 @@ func freePort(t *testing.T) string {
 //
 // What it costs when this fails: a program that meant to be reachable from this machine alone is reachable
 // from the network.
-func TestLoopbackOnlyRefusesAnAddressThatIsNotLoopbackAndBindsNothing(t *testing.T) { //nolint:paralleltest // plants the package's lookup
-	planted(t, "192.168.1.10")
+func TestLoopbackOnlyRefusesAnAddressThatIsNotLoopbackAndBindsNothing(t *testing.T) {
+	t.Parallel()
+	private, _ := planted("192.168.1.10")
 	port := freePort(t)
 	for _, host := range []string{"0.0.0.0", "192.168.1.10", "", "[::]", "shop.example"} {
 		addr := host + ":" + port
-		l, err := Listen(soon(t), addr, LoopbackOnly())
+		l, err := Listen(soon(t), addr, LoopbackOnly(), private)
 		if !errors.Is(err, ErrNotLoopback) || l != nil {
 			t.Errorf("Listen(%q, LoopbackOnly()) = %v, %v, and want ErrNotLoopback", addr, l, err)
 		}
-		probe, perr := net.Listen("tcp", "127.0.0.1:"+port)
+		probe, perr := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:"+port)
 		if perr != nil {
 			t.Errorf("after the refusal of %q the port is taken: %v", addr, perr)
 			continue
@@ -69,13 +67,13 @@ func TestLoopbackOnlyRefusesAnAddressThatIsNotLoopbackAndBindsNothing(t *testing
 		_ = probe.Close()
 	}
 	// No host at all listens on every interface, whatever a lookup of "" would say.
-	planted(t, "127.0.0.1")
-	if _, err := Listen(soon(t), ":"+port, LoopbackOnly()); !errors.Is(err, ErrNotLoopback) {
+	loop, _ := planted("127.0.0.1")
+	if _, err := Listen(soon(t), ":"+port, LoopbackOnly(), loop); !errors.Is(err, ErrNotLoopback) {
 		t.Errorf("an address with no host: %v, and want ErrNotLoopback", err)
 	}
 	// A name any of whose answers is not loopback is refused, whatever its first answer is.
-	planted(t, "127.0.0.1", "192.168.1.10")
-	if _, err := Listen(soon(t), "mixed.example:"+port, LoopbackOnly()); !errors.Is(err, ErrNotLoopback) {
+	mixed, _ := planted("127.0.0.1", "192.168.1.10")
+	if _, err := Listen(soon(t), "mixed.example:"+port, LoopbackOnly(), mixed); !errors.Is(err, ErrNotLoopback) {
 		t.Errorf("a name answering loopback and a private address: %v, and want ErrNotLoopback", err)
 	}
 }
@@ -84,9 +82,10 @@ func TestLoopbackOnlyRefusesAnAddressThatIsNotLoopbackAndBindsNothing(t *testing
 // loopback; a loopback IP in the address needs no lookup.
 //
 // What it costs when this fails: a second lookup can land on another address than the one checked.
-func TestLoopbackOnlyResolvesANameOnceAndBindsTheCheckedIP(t *testing.T) { //nolint:paralleltest // plants the package's lookup
-	asked := planted(t, "::1", "127.0.0.1")
-	l, err := Listen(soon(t), "localhost:0", LoopbackOnly())
+func TestLoopbackOnlyResolvesANameOnceAndBindsTheCheckedIP(t *testing.T) {
+	t.Parallel()
+	both, asked := planted("::1", "127.0.0.1")
+	l, err := Listen(soon(t), "localhost:0", LoopbackOnly(), both)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +97,7 @@ func TestLoopbackOnlyResolvesANameOnceAndBindsTheCheckedIP(t *testing.T) { //nol
 		t.Errorf("the name was looked up %d times, and want once", *asked)
 	}
 	// Any name, not localhost alone, is bound at the IP that was checked and not at the name.
-	named, err := Listen(soon(t), "app.example:0", LoopbackOnly())
+	named, err := Listen(soon(t), "app.example:0", LoopbackOnly(), both)
 	if err != nil {
 		t.Fatalf("a name that resolves to loopback: %v", err)
 	}
@@ -108,7 +107,7 @@ func TestLoopbackOnlyResolvesANameOnceAndBindsTheCheckedIP(t *testing.T) { //nol
 	_ = named.Close()
 	for _, addr := range []string{"127.0.0.1:0", "[::1]:0"} {
 		before := *asked
-		l, err := Listen(soon(t), addr, LoopbackOnly())
+		l, err := Listen(soon(t), addr, LoopbackOnly(), both)
 		if err != nil {
 			t.Fatalf("Listen(%q, LoopbackOnly()): %v", addr, err)
 		}
@@ -183,7 +182,7 @@ func TestServeReadTimeoutAndMaxHeaderBytesAreTheCallers(t *testing.T) {
 			t.Fatal(err)
 		}
 		stop := time.After(10 * time.Second)
-		for sent := 0; sent < 100; sent++ {
+		for sent := range 100 {
 			select {
 			case <-stop:
 				t.Fatal("the body was still taken after ten seconds")

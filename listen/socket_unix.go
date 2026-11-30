@@ -40,6 +40,9 @@ type listen struct {
 	// loopback says LoopbackOnly was given: a TCP address is checked, and a
 	// socket's path is as it was.
 	loopback bool
+	// lookup is set by a test alone, and Listen uses it only under
+	// testing.Testing(): the lookup of a name LoopbackOnly makes.
+	lookup lookupFunc
 	// probe is set by a test alone, and Listen runs it only under
 	// testing.Testing(): last of what the socket is given before it listens.
 	probe func(path string) error

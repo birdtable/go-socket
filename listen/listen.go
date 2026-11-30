@@ -6,6 +6,7 @@ import (
 	"net"
 	"path/filepath"
 	"strings"
+	"testing"
 )
 
 // Listen is a listener of the program's own, where nothing hands it a socket:
@@ -207,7 +208,11 @@ func Listen(ctx context.Context, addr string, opts ...ListenOption) (*Listener, 
 		bind := addr
 		if o.loopback {
 			var err error
-			if bind, err = loopbackAddr(ctx, addr); err != nil {
+			lookup := lookupFunc(resolve)
+			if o.lookup != nil && testing.Testing() {
+				lookup = o.lookup
+			}
+			if bind, err = loopbackAddr(ctx, addr, lookup); err != nil {
 				return nil, err
 			}
 		}

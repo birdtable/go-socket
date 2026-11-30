@@ -8,16 +8,18 @@ import (
 	"strings"
 )
 
-// lookupIP is how Listen resolves a name for LoopbackOnly: one call, under
-// Listen's ctx. A test replaces it.
-var lookupIP = func(ctx context.Context, host string) ([]netip.Addr, error) {
+// lookupFunc is how a name is resolved for LoopbackOnly: one call, under Listen's ctx.
+type lookupFunc func(ctx context.Context, host string) ([]netip.Addr, error)
+
+// resolve is the system's own lookup.
+func resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 }
 
 // loopbackAddr is addr with its host replaced by the loopback IP to bind, or
 // why not: an error wrapping ErrNotLoopback. A name is resolved once and each
 // answer must be loopback; IPv4 is chosen first when both are.
-func loopbackAddr(ctx context.Context, addr string) (string, error) {
+func loopbackAddr(ctx context.Context, addr string, lookup lookupFunc) (string, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return "", fmt.Errorf("%w: %q: %w", ErrNotLoopback, addr, err)
@@ -31,7 +33,7 @@ func loopbackAddr(ctx context.Context, addr string) (string, error) {
 		}
 		return addr, nil
 	}
-	ips, err := lookupIP(ctx, strings.TrimSuffix(host, "."))
+	ips, err := lookup(ctx, strings.TrimSuffix(host, "."))
 	if err != nil {
 		return "", fmt.Errorf("%w: %q does not resolve: %w", ErrNotLoopback, host, err)
 	}
