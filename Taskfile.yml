@@ -11,7 +11,10 @@
 # need it.
 #
 # A tier is a task whose members run together (deps:), each command of a member
-# with a timeout:, so a member that hangs fails by its name. A member waits only
+# with a timeout:, so a member that hangs fails by its name. A timeout guards a hang and not speed:
+# a member that builds a tool, downloads modules or builds for a system gets 10 minutes, since a
+# cold CI runner builds apidiff, gorelease or golangci-lint from nothing. The Mac's budget
+# (gate/budgets.yaml) judges speed. A member waits only
 # for one it needs; none of these needs another, so none waits. pre-commit
 # builds and vets for this system, and runs the second consumer's tests
 # (second); pre-push has systems instead, which builds and vets for the four,
@@ -278,7 +281,7 @@ tasks:
     cmds:
       - rm -f .task/pass/tidy
       - cmd: go mod tidy -diff
-        timeout: 2m
+        timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/tidy
 
   build:
@@ -329,10 +332,10 @@ tasks:
       - rm -f .task/pass/systems
       - for: {var: BUILT}
         cmd: CGO_ENABLED=0 GOOS={{.ITEM}} go build ./...
-        timeout: 5m
+        timeout: 10m
       - for: {var: BUILT}
         cmd: CGO_ENABLED=0 GOOS={{.ITEM}} go vet ./...
-        timeout: 5m
+        timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/systems
 
   test:
@@ -453,7 +456,7 @@ tasks:
     cmds:
       - rm -f .task/pass/lint
       - cmd: '{{.LINT}} config verify'
-        timeout: 2m
+        timeout: 10m
       # go tool -n builds the linter for this system and prints where it is;
       # GOOS and GOARCH then reach only the runs, each of which lints the files
       # of its system. --allow-parallel-runners lets the runs, and another
@@ -596,7 +599,7 @@ tasks:
             done < api/marks.txt
           fi
           done_ $bad
-        timeout: 2m
+        timeout: 10m
 
   # The ceiling is internal/cmd/measure's Ceiling, set by measure and moved
   # only by what a pull request measures; release prints the count for the release notes.
@@ -604,13 +607,13 @@ tasks:
     desc: Print the non-test Go lines outside internal/, testdata and dot folders, as wc -l counts them, and fail above the ceiling.
     cmds:
       - cmd: go run ./internal/cmd/measure size
-        timeout: 2m
+        timeout: 10m
 
   verify:
     desc: The module graph's downloads are what go.sum pins.
     cmds:
       - cmd: go mod verify
-        timeout: 2m
+        timeout: 10m
 
   # gitleaks git passes, having scanned 0 commits, where git reads no history:
   # a tree taken from a tarball, or a .git it may not read. So secrets asks git
@@ -732,7 +735,7 @@ tasks:
             exit 1
           }
           {{.GORELEASE}} -version="$VERSION"
-        timeout: 5m
+        timeout: 10m
 
   changelog:
     desc: "CHANGELOG.md is what changie merge writes, and VERSION has its notes: .changes/<version>.md, or what changie batch would make of the unreleased entries."
@@ -750,4 +753,4 @@ tasks:
             echo "the notes of $v: .changes/$v.md"; exit 0
           fi
           {{.CHANGIE}} batch "$v" --dry-run
-        timeout: 2m
+        timeout: 10m
