@@ -147,22 +147,19 @@ func TestLoopbackOnlyChangesNothingForASocketPathOrAPipeName(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer plain.Close()
+	accepting(t, plain)
 	l, err := Listen(soon(t), local(t), append(localOptions(), LoopbackOnly())...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l.Close()
+	accepting(t, l)
 	if !l.Local() {
 		t.Error("the listener is not a local one")
 	}
 	if got, want := accessOf(t, l), accessOf(t, plain); got != want {
 		t.Errorf("with LoopbackOnly the listener's access is %q, and without it %q", got, want)
 	}
-	go func() {
-		if c, err := l.Accept(); err == nil {
-			_ = c.Close()
-		}
-	}()
 	c, err := dialLocal(soon(t), l.Name())
 	if err != nil {
 		t.Fatalf("a client cannot reach the local listener: %v", err)

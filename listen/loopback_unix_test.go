@@ -12,6 +12,26 @@ import (
 // compared are made alike: the mode, which a pipe has no option for.
 func localOptions() []ListenOption { return []ListenOption{SocketMode(0o600)} }
 
+// accepting has l accept, and close what it accepts, until the test ends.
+func accepting(t *testing.T, l *Listener) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = l.Close()
+		<-done
+	})
+}
+
 // accessOf says who may reach the local listener l: the socket's mode and its group.
 func accessOf(t *testing.T, l *Listener) string {
 	t.Helper()
