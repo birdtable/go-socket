@@ -1452,3 +1452,31 @@ func TestTheAPIGateRunsInPrePushAndRelease(t *testing.T) {
 		t.Errorf("release's members do not include api:\n%s", release)
 	}
 }
+
+// TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang holds the timeout of each command of the
+// release members that build a tool, download modules or build for a system (tidy, systems, lint, api,
+// size, verify, gorelease, changelog) to 10 minutes or more. A cold CI runner builds apidiff,
+// gorelease and golangci-lint from nothing and downloads the module graph, and a timeout of 2 minutes
+// there failed api by speed (the first release-tier run); the Mac's budget judges speed.
+//
+// What it costs when this fails: the release tier fails a member on a cold runner for being slow, and
+// a tag waits on a rerun, with nothing hung.
+func TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range []string{"tidy", "systems", "lint", "api", "size", "verify", "gorelease", "changelog"} {
+		block := taskBlock(t, string(raw), task)
+		found := regexp.MustCompile(`timeout: (\d+)m`).FindAllStringSubmatch(block, -1)
+		if len(found) == 0 {
+			t.Errorf("%s has no timeout in minutes", task)
+		}
+		for _, m := range found {
+			if n, _ := strconv.Atoi(m[1]); n < 10 {
+				t.Errorf("%s has a timeout of %d minutes, and want 10 or more: it guards a hang, not speed", task, n)
+			}
+		}
+	}
+}
