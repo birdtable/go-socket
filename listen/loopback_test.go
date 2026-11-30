@@ -68,6 +68,11 @@ func TestLoopbackOnlyRefusesAnAddressThatIsNotLoopbackAndBindsNothing(t *testing
 		}
 		_ = probe.Close()
 	}
+	// No host at all listens on every interface, whatever a lookup of "" would say.
+	planted(t, "127.0.0.1")
+	if _, err := Listen(soon(t), ":"+port, LoopbackOnly()); !errors.Is(err, ErrNotLoopback) {
+		t.Errorf("an address with no host: %v, and want ErrNotLoopback", err)
+	}
 	// A name any of whose answers is not loopback is refused, whatever its first answer is.
 	planted(t, "127.0.0.1", "192.168.1.10")
 	if _, err := Listen(soon(t), "mixed.example:"+port, LoopbackOnly()); !errors.Is(err, ErrNotLoopback) {
@@ -92,6 +97,15 @@ func TestLoopbackOnlyResolvesANameOnceAndBindsTheCheckedIP(t *testing.T) { //nol
 	if *asked != 1 {
 		t.Errorf("the name was looked up %d times, and want once", *asked)
 	}
+	// Any name, not localhost alone, is bound at the IP that was checked and not at the name.
+	named, err := Listen(soon(t), "app.example:0", LoopbackOnly())
+	if err != nil {
+		t.Fatalf("a name that resolves to loopback: %v", err)
+	}
+	if got := named.Addr().(*net.TCPAddr).IP.String(); got != "127.0.0.1" {
+		t.Errorf("a name was bound at %s, and want the checked 127.0.0.1", got)
+	}
+	_ = named.Close()
 	for _, addr := range []string{"127.0.0.1:0", "[::1]:0"} {
 		before := *asked
 		l, err := Listen(soon(t), addr, LoopbackOnly())
