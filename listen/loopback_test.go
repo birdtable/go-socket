@@ -14,6 +14,29 @@ import (
 	"time"
 )
 
+// failing is an option that makes Listen's lookup of a name fail, and counts the lookups.
+func failing() (ListenOption, *int) {
+	var asked int
+	return func(l *listen) {
+		f := lookupFunc(func(context.Context, string) ([]netip.Addr, error) {
+			asked++
+			return nil, errors.New("no such host")
+		})
+		l.lookup = &f
+	}, &asked
+}
+
+// portFree fails t unless port can be bound on loopback: what a refused Listen was given was not bound.
+func portFree(t *testing.T, what, port string) {
+	t.Helper()
+	probe, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:"+port)
+	if err != nil {
+		t.Errorf("after the refusal of %s the port is taken: %v", what, err)
+		return
+	}
+	_ = probe.Close()
+}
+
 // planted is an option that makes Listen's lookup of a name answer addrs, and counts the lookups.
 func planted(addrs ...string) (ListenOption, *int) {
 	var asked int
@@ -80,7 +103,9 @@ func TestLoopbackOnlyRefusesAnAddressThatIsNotLoopbackAndBindsNothing(t *testing
 	}
 	// Any other name is refused with no lookup at all, though every answer it would get is loopback.
 	named, asked := planted("127.0.0.1")
-	for _, host := range []string{"app.example", "localhost.example", "127.0.0.1.example"} {
+	// The long s (U+017F) folds to an s under Unicode's case folding, and is no ASCII: neither it nor the upper
+	// case or trailing-dot forms are localhost.
+	for _, host := range []string{"app.example", "localhost.example", "127.0.0.1.example", "localho\u017ft", "LOCALHO\u017fT", "localho\u017ft."} {
 		if _, err := Listen(soon(t), host+":"+port, LoopbackOnly(), named); !errors.Is(err, ErrNotLoopback) {
 			t.Errorf("Listen(%q, LoopbackOnly()) = %v, and want ErrNotLoopback: only localhost is looked up", host, err)
 		}
@@ -88,6 +113,23 @@ func TestLoopbackOnlyRefusesAnAddressThatIsNotLoopbackAndBindsNothing(t *testing
 	if *asked != 0 {
 		t.Errorf("a name other than localhost was looked up %d times, and want none", *asked)
 	}
+	// A lookup of localhost that fails, and one that answers nothing, are refused and bind nothing: the address
+	// is not bound by its name, which the system would then resolve unchecked.
+	down, downAsked := failing()
+	if _, err := Listen(soon(t), "localhost:"+port, LoopbackOnly(), down); !errors.Is(err, ErrNotLoopback) || *downAsked != 1 {
+		t.Errorf("localhost with a lookup that fails: %v after %d lookups, and want ErrNotLoopback after one", err, *downAsked)
+	}
+	portFree(t, "a lookup that fails", port)
+	none, _ := planted()
+	if _, err := Listen(soon(t), "localhost:"+port, LoopbackOnly(), none); !errors.Is(err, ErrNotLoopback) {
+		t.Errorf("localhost with a lookup that answers nothing: %v, and want ErrNotLoopback", err)
+	}
+	portFree(t, "a lookup that answers nothing", port)
+	// An IPv4 address written as IPv6 is judged as the IPv4 one is.
+	if _, err := Listen(soon(t), "[::ffff:192.168.1.10]:"+port, LoopbackOnly(), loop); !errors.Is(err, ErrNotLoopback) {
+		t.Errorf("a private IPv4 address written as IPv6: %v, and want ErrNotLoopback", err)
+	}
+	portFree(t, "a private IPv4 address written as IPv6", port)
 }
 
 // localhost is resolved once, any case and with its trailing dot, and the listener is bound to the IP that was
@@ -122,6 +164,14 @@ func TestLoopbackOnlyResolvesLocalhostOnceAndBindsTheCheckedIP(t *testing.T) {
 		if got := bound(t, host+":0", three); got != "127.0.0.1" {
 			t.Errorf("%q bound %s, and want 127.0.0.1", host, got)
 		}
+	}
+	// An IPv4 loopback address written as IPv6 binds the IPv4 address, with no lookup.
+	before := *asked
+	if got := bound(t, "[::ffff:127.0.0.1]:0", three); got != "127.0.0.1" {
+		t.Errorf("[::ffff:127.0.0.1] bound %s, and want 127.0.0.1", got)
+	}
+	if *asked != before {
+		t.Errorf("an IPv4 address written as IPv6 was looked up")
 	}
 	for _, addr := range []string{"127.0.0.1:0", "[::1]:0"} {
 		before := *asked

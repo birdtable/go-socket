@@ -143,8 +143,10 @@ type ListenOption func(*listen)
 // never lands on another address. Any other name is refused before a lookup,
 // as is any other IP, a localhost answer that is not loopback or that does
 // not resolve, and no host at all (which listens on every interface): the
-// error wraps ErrNotLoopback, and nothing is bound. A socket's path or a
-// pipe's name, local by construction, is unchanged.
+// error wraps ErrNotLoopback, and nothing is bound. The bind limits where a
+// connection comes from, not which account or page sent it, so a server for a
+// browser still checks Host. A socket's path or a pipe's name, local by
+// construction, is unchanged.
 func LoopbackOnly() ListenOption { return func(l *listen) { l.loopback = true } }
 
 // SocketMode is the socket's mode: 0660 lets SocketGroup's members connect.

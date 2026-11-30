@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"unicode/utf8"
 )
 
 // lookupFunc is how a name is resolved for LoopbackOnly: one call, under Listen's ctx.
@@ -28,8 +29,8 @@ func loopbackAddr(ctx context.Context, addr string, lookup lookupFunc) (string, 
 		}
 		return addr, nil
 	}
-	// Any other name is refused before a lookup, an empty host (every interface) with them.
-	if !strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
+	// Any other name, and an empty host, is refused before a lookup; localhost by ASCII alone (not the long s).
+	if strings.IndexFunc(host, func(r rune) bool { return r >= utf8.RuneSelf }) >= 0 || !strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
 		return "", fmt.Errorf("%w: %q is not a loopback IP or localhost", ErrNotLoopback, host)
 	}
 	ips, err := lookup(ctx, "localhost")
