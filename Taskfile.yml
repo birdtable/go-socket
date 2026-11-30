@@ -1,4 +1,6 @@
-# go-socket's checks, in three tiers: pre-commit, pre-push and release.
+# go-socket's checks, in three tiers: pre-commit, pre-push and release. pre-push is hatch's leak
+# tier alone (what a push adds is read for a leak, nothing is tested); CI on the pull request runs
+# the rest, on Linux, macOS and Windows.
 #
 # Every tool is pinned in a modfile of its own under tools/ and run with
 # `go tool -modfile=tools/<tool>.mod <tool>`, so nothing is installed first,
@@ -14,13 +16,14 @@
 # with a timeout:, so a member that hangs fails by its name. A member waits only
 # for one it needs; none of these needs another, so none waits. pre-commit
 # builds and vets for this system, and runs the second consumer's tests
-# (second); pre-push has systems instead, which builds and vets for the four,
-# and test, whose ./... holds the second consumer too.
+# (second); release has systems instead, which builds and vets for the four,
+# and test-release, whose ./... holds the second consumer too. pre-push has one
+# member, leak.
 #
 # A member that reads only the tree skips when its inputs are what they were at
 # its last pass: fmt, tidy, build, vet, systems, lint, and vuln and
-# licenses, which pre-push runs only when the module graph's files change
-# (what that leaves to release is said at vuln).
+# licenses, which CI runs on every pull request and release runs whole (what that
+# leaves to release is said at vuln).
 # Each names its inputs in sources:, the Taskfile among them, so a changed line
 # of its own reruns it. go-task writes a member's checksum before the member
 # runs and removes it only when a command fails, so a run killed mid-member
@@ -34,9 +37,7 @@
 # first, so nothing in it skips, vuln among them, whose database moves.
 #
 # pre-commit and release hold their time to their budget in gate/budgets.yaml
-# with hatch budget, their last step; pre-push's one step, budget, runs its
-# members under hatch budget --cpu and holds their CPU time to its CPU limit
-# there: budget says how. The
+# with hatch budget, their last step; pre-push has no budget. The
 # tests are judged by hatch tests, and a test that fails or skips, or a run with
 # no test, is red.
 version: '3'
@@ -93,20 +94,22 @@ tasks:
     internal: true
     deps: [fmt, tidy, build, vet, second, contract, secrets]
 
-  # pre-push's one command is budget, which runs its members under hatch budget --cpu
-  # (budget says how). pre-push-members is not internal, so the run of task hatch is handed can
-  # name it; it has no desc, so task --list leaves it out.
+  # pre-push is the leak tier alone: hatch leak, which reads what the push adds. It tests nothing
+  # and has no budget row. The race tests, lint, api, vuln and the rest run in CI on the pull
+  # request (.github/workflows/test.yml), on Linux, macOS and Windows, which are what a pull
+  # request lands on. The hook (hooks/pre-push) runs this task under hatch hook, which gives it
+  # HATCH_HOOK_REFS, the refs pushed; GRAGAS_NAMES_FILE, the private-names list, is kept for it by
+  # the hook line, and a push with it unset is refused by hatch leak.
   pre-push:
-    desc: The tier the pre-push hook runs, its members run together and held to their CPU limit.
-    vars:
-      LOAD: {sh: '{{.HATCH}} budget --load --window 1 2>/dev/null || true'}
-      START: '{{now.Unix}}'
+    desc: The tier the pre-push hook runs, hatch's leak tier alone; the rest runs in CI.
     cmds:
-      - task: budget
-        vars: {TIER: pre-push, START: '{{.START}}', LOAD: '{{.LOAD}}'}
+      - task: leak
 
-  pre-push-members:
-    deps: [fmt, tidy, secrets, systems, test, lint, api, vuln, licenses]
+  leak:
+    desc: Nothing leaks in what a push adds - the hooks diff, public-text, the private names, credentials, and go build and go vet of the changed packages.
+    cmds:
+      - cmd: '{{.HATCH}} leak --names-list-env GRAGAS_NAMES_FILE'
+        timeout: 10m
 
   release:
     desc: "The tier a release runs, VERSION its tag (as v0.1.0): every member, none skipped, the module graph verified, the API against the last tag, the notes and the count."
@@ -203,19 +206,9 @@ tasks:
   # tier reads that load (hatch budget --load, none on Windows) and then its start
   # in vars of its own, and passes both and its name here as the call's vars: so two
   # runs of one tier share no file, and a var of the caller's environment or command
-  # line (START=0 or LOAD=16 before a git push, TIER=pre-push after release) sets
+  # line (START=0 or LOAD=16 before a git commit, TIER=pre-commit after release) sets
   # none of them, as go-task takes a task's own var and a call's over both.
-  #
-  # pre-push is judged by its CPU time, not its wall time: budget runs its members,
-  # `task pre-push-members`, under hatch budget --cpu, in a tree of hatch's own, and holds the
-  # user plus system time of that tree to pre-push-cpu-limit. CPU time is the same on a quiet
-  # machine and a loaded one, so no load forgives a push. pre-push-budget, its wall budget, is
-  # only a hang guard: a push past it and within its CPU limit passes, saying so, and hatch kills
-  # one still running at 10 times it, which fails as hung. A budgets file with no CPU row for
-  # pre-push is refused. On a kind of host the file does not name, budget runs the members and
-  # prints the time, and members that fail fail the tier. The members' run of task has
-  # --color=false: go-task colours its output where CI is set, and a colour code it leaves open
-  # would start the line hatch writes after it.
+  # pre-push has none: it is hatch's leak tier alone, and runs no member to time.
   budget:
     internal: true
     silent: true
@@ -225,24 +218,15 @@ tasks:
           tier={{shellQuote .TIER}}
           start={{shellQuote .START}}
           load={{shellQuote .LOAD}}
-          case "$tier" in pre-commit|pre-push|release) ;; *) echo "budget: TIER is '$tier', and wants pre-commit, pre-push or release" >&2; exit 1 ;; esac
+          case "$tier" in pre-commit|release) ;; *) echo "budget: TIER is '$tier', and wants pre-commit or release" >&2; exit 1 ;; esac
           here='{{OS}}-{{ARCH}}'
           if grep -Eq "^host: $here[[:space:]]*\$" gate/budgets.yaml; then
             row="$tier-budget"
           elif [ "$tier" = release ] && [ -z "${GITHUB_ACTIONS:-}" ] && { [ "$here" = linux-amd64 ] || [ "$here" = windows-amd64 ]; }; then
             row=release-budget-session
           else
-            if [ "$tier" = pre-push ]; then
-              go tool -modfile=tools/task.mod task --color=false pre-push-members || exit 1
-            fi
             echo "$tier took $(( $(date +%s) - start )) s; no budget for this kind of host ($here), so none applies"
             exit 0
-          fi
-          if [ "$tier" = pre-push ]; then
-            set -- --budgets gate/budgets.yaml --row '^(?P<id>[a-z-]+)-budget: *(?P<limit>[0-9]+) *$' --tier pre-push --since "$start" --window 1 --noun "the pre-push"
-            if [ -n "$load" ]; then set -- "$@" --load-before "$load"; fi
-            {{.HATCH}} budget "$@" --advice "gate/budgets.yaml has pre-push's CPU floor beside its CPU limit" --cpu --cpu-row '^(?P<id>[a-z-]+)-cpu-limit: *(?P<limit>[0-9]+) *$' -- go tool -modfile=tools/task.mod task --color=false pre-push-members
-            exit
           fi
           set -- --budgets gate/budgets.yaml --row '^(?P<id>[a-z-]+): *(?P<limit>[0-9]+) *$' --tier "$row" --since "$start"
           case "$tier" in
@@ -251,8 +235,6 @@ tasks:
               if [ -n "$load" ]; then set -- "$@" --load-before "$load"; fi ;;
           esac
           {{.HATCH}} budget "$@" --advice "gate/budgets.yaml has the tier's floor beside its budget"
-        # pre-push's members run inside this command, and hatch kills them as hung at 10 times
-        # pre-push's wall budget; this timeout stands over that, and over a host with no row.
         timeout: 10m
 
   fmt:
@@ -400,7 +382,7 @@ tasks:
       # test-release runs every test again with the pause, so a race only the pause shows is
       # still red before a tag. A binary that found a race exits 66 in both.
       - cmd: &test-run |
-          {{if eq .TIER "release"}}flags='-count=1 -shuffle=on'; skip='^TestTheVersionCheckRefusesAnythingButOneTag$'; race=''{{else if eq .TIER "pre-push"}}flags=''; skip='^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing|TestThePushTiersWallTimeIsOnlyAHangGuard)$'; race='atexit_sleep_ms=0'{{else}}echo "test: TIER is '{{.TIER}}', and wants pre-push or release" >&2; exit 1{{end}}
+          {{if eq .TIER "release"}}flags='-count=1 -shuffle=on'; skip='^TestTheVersionCheckRefusesAnythingButOneTag$'; race=''{{else if eq .TIER "pre-push"}}flags=''; skip='^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing)$'; race='atexit_sleep_ms=0'{{else}}echo "test: TIER is '{{.TIER}}', and wants pre-push or release" >&2; exit 1{{end}}
           if [ -n "$race" ]; then GORACE="${GORACE:+$GORACE }$race"; export GORACE; fi
           {{if or (eq .TIER "release") (eq OS "windows")}}through=testexec{{else}}through=''{{end}}
           mkdir -p "{{toSlash .ROOT_DIR}}/build"

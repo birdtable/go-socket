@@ -1,6 +1,6 @@
-# Runs go vet, go test, lint, the API check and the vulnerability check on GitHub's hosted runners:
-# on Linux and Windows for every pull request, and on Linux, Windows and macOS for every push to main,
-# every v tag and by hand. A newer run of one ref cancels the one still going. It holds no secret,
+# Runs go vet, go test, lint, the API check and the vulnerability check on GitHub's hosted runners,
+# on Linux, Windows and macOS, for every pull request, every push to main, every v tag and by hand:
+# a pull request lands on a green run of all three, since the pre-push hook runs the leak tier alone. A newer run of one ref cancels the one still going. It holds no secret,
 # and its token reads the repository's contents alone. Every module is fetched through the public Go
 # module proxy alone, as a program that imports go-socket fetches them, and nothing is kept in the
 # Actions cache; govulncheck reads the Go vulnerability database as well. go-socket is one module, at
@@ -27,10 +27,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS on a push to main, a v tag and a run by hand alone: a pull request runs Linux and
-        # Windows. A macOS job the hosted pool never gives a runner ends cancelled with no step run;
-        # it wants a rerun, not a debug.
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+        # A macOS job the hosted pool never gives a runner ends cancelled with no step run; it
+        # wants a rerun, not a debug.
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
