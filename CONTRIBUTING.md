@@ -18,7 +18,8 @@ The pre-push hook runs hatch's leak tier alone: it reads what the push adds for 
 public-text hit, a name on the private list, a credential, and a change that does not build and vet.
 It needs `GRAGAS_NAMES_FILE` set to the private-names list's path, and refuses a push without it.
 The race tests, lint, the API check, the vulnerability check and the rest run in CI on the pull
-request, on Linux, macOS and Windows, and a pull request lands on a green run of all three.
+request: the tests on Linux, macOS and Windows, and every other check on Linux, reading darwin,
+windows and linux by `GOOS`. A pull request lands on a green run of both.
 
 Git runs the hooks folder as the checked-out tree has it, so a hook a branch adds there runs when you
 check that branch out, merge it or rebase it. Check out a pull request from outside only in a clone where

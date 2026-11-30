@@ -1332,6 +1332,130 @@ func TestCIRunsOnAllThreeSystemsForAPullRequest(t *testing.T) {
 	}
 }
 
+// ciJobs returns each job of .github/workflows/test.yml by its name, its lines with every comment
+// cut, so a word in a comment never passes for a setting.
+func ciJobs(t *testing.T) map[string]string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, ok := strings.Cut(string(raw), "\njobs:\n")
+	if !ok {
+		t.Fatal("test.yml has no jobs")
+	}
+	jobName := regexp.MustCompile(`^  ([a-z-]+):$`)
+	jobs := map[string]string{}
+	name := ""
+	for line := range strings.Lines(body) {
+		code, _, _ := strings.Cut(line, "#")
+		code = strings.TrimRight(code, " \r\n")
+		switch m := jobName.FindStringSubmatch(code); {
+		case strings.TrimSpace(code) == "":
+		case m != nil:
+			name = m[1]
+		case !strings.HasPrefix(code, "    "):
+			t.Fatalf("test.yml has a line under jobs that is in no job: %q", code)
+		default:
+			jobs[name] += code + "\n"
+		}
+	}
+	return jobs
+}
+
+// TestCIRunsTheTestsAloneInOneMacOSJob holds test.yml to one job that names macOS, whose steps are
+// the checkout, Go, the module download, go test with -race and its counts, and nothing else:
+// birdtable's org has a few macOS runners at once, shared by every repository, and only the
+// tests need a Mac. The checks job reads darwin's build by GOOS on Linux.
+//
+// What it costs when this fails: a run holds a second macOS runner, or keeps its one on a check
+// Linux runs as well, and the org's other pull requests queue behind it.
+func TestCIRunsTheTestsAloneInOneMacOSJob(t *testing.T) {
+	t.Parallel()
+	jobs := ciJobs(t)
+	var mac []string
+	for name, job := range jobs {
+		if strings.Contains(job, "macos") {
+			mac = append(mac, name)
+		}
+	}
+	if len(mac) != 1 {
+		t.Fatalf("test.yml's jobs that name macOS are %q, and want one", mac)
+	}
+	_, steps, ok := strings.Cut(jobs[mac[0]], "\n    steps:\n")
+	if !ok {
+		t.Fatalf("test.yml's job %s has no steps", mac[0])
+	}
+	allowed := []string{
+		"      - uses: actions/checkout@",
+		"      - uses: actions/setup-go@",
+		"      - name: go mod download\n",
+		"      - name: go test\n",
+		"      - name: test counts\n",
+	}
+	race := false
+	for step := range strings.SplitSeq(steps, "\n      - ") {
+		step = "      - " + strings.TrimPrefix(step, "      - ")
+		if !slices.ContainsFunc(allowed, func(a string) bool { return strings.HasPrefix(step, a) }) {
+			t.Errorf("test.yml's macOS job %s runs a step that is not the tests':\n%s", mac[0], step)
+		}
+		if strings.HasPrefix(step, "      - name: go test\n") {
+			race = strings.Contains(step, "go test -json $race ") && strings.Contains(step, "race=-race\n")
+		}
+	}
+	if !race {
+		t.Errorf("test.yml's macOS job %s does not run go test with -race:\n%s", mac[0], steps)
+	}
+}
+
+// TestCICancelsTheRunANewerPushSupersedes holds test.yml to one concurrency group per workflow
+// and ref, which cancels the run still going: a push to a pull request's branch frees the macOS
+// runner its older head held.
+//
+// What it costs when this fails: every push of a pull request holds a macOS runner until its run
+// ends, and the org's few are spent on heads nobody will land.
+func TestCICancelsTheRunANewerPushSupersedes(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, block, ok := strings.Cut(string(raw), "\nconcurrency:\n")
+	if !ok {
+		t.Fatal("test.yml has no concurrency group of its own")
+	}
+	if i := regexp.MustCompile(`\n[^ ]`).FindStringIndex(block); i != nil {
+		block = block[:i[0]+1]
+	}
+	for _, want := range []string{
+		"  group: ${{ github.workflow }}-${{ github.ref }}\n",
+		"  cancel-in-progress: true\n",
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("test.yml's concurrency has no line %q:\n%s", want, block)
+		}
+	}
+}
+
+// TestCILinesAreUnder100Characters holds every line of test.yml under 100 characters.
+//
+// What it costs when this fails: a step's shell is read in a side-scrolled view, where a review
+// misses what the end of a line does.
+func TestCILinesAreUnder100Characters(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for line := range strings.Lines(string(raw)) {
+		n++
+		if w := len([]rune(strings.TrimRight(line, "\r\n"))); w >= 100 {
+			t.Errorf("test.yml:%d is %d characters, and wants under 100", n, w)
+		}
+	}
+}
+
 // TestThePrePushHookRunsTheLeakTierUnderHatch holds hooks/pre-push to its one line: hatch hook
 // pre-push, with the hook, the hatch pin's files and the Taskfile as its sources, the two
 // variables the leak tier reads kept, and the pre-push task as the one it runs.

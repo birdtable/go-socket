@@ -57,8 +57,8 @@ vars:
   LINT_BUILT: go tool -modfile=tools/golangci-lint.mod -n golangci-lint
   GITLEAKS: go tool -modfile=tools/gitleaks.mod gitleaks
   HATCH: go tool -modfile=tools/hatch.mod hatch
-  GOVULNCHECK: go tool -modfile=tools/govulncheck.mod govulncheck
-  GOLICENSES: go tool -modfile=tools/go-licenses.mod go-licenses
+  GOVULNCHECK_BUILT: go tool -modfile=tools/govulncheck.mod -n govulncheck
+  GOLICENSES_BUILT: go tool -modfile=tools/go-licenses.mod -n go-licenses
   CHANGIE: go tool -modfile=tools/changie.mod changie
   GORELEASE: go tool -modfile=tools/gorelease.mod gorelease
   APIDIFF_BUILT: go tool -modfile=tools/apidiff.mod -n apidiff
@@ -96,8 +96,8 @@ tasks:
 
   # pre-push is the leak tier alone: hatch leak, which reads what the push adds. It tests nothing
   # and has no budget row. The race tests, lint, api, vuln and the rest run in CI on the pull
-  # request (.github/workflows/test.yml), on Linux, macOS and Windows, which are what a pull
-  # request lands on. The hook (hooks/pre-push) runs this task under hatch hook, which gives it
+  # request (.github/workflows/test.yml): the tests on Linux, macOS and Windows, which are what a
+  # pull request lands on, and the rest on Linux, by GOOS for each system. The hook (hooks/pre-push) runs this task under hatch hook, which gives it
   # HATCH_HOOK_REFS, the refs pushed; GRAGAS_NAMES_FILE, the private-names list, is kept for it by
   # the hook line, and a push with it unset is refused by hatch leak.
   pre-push:
@@ -638,23 +638,39 @@ tasks:
   # of a required module only its tests linked before. Neither fails open before
   # a tag, as release runs both, and a .go source here would give back what
   # (b) saves.
+  #
+  # Each reads the packages built for one GOOS, and a module may be linked on one
+  # system alone, so each runs once for every system of BUILT, on any host. As
+  # lint does, go tool -n builds the tool for this system and prints where it is,
+  # and GOOS reaches only the runs: a tool built for another system would not
+  # start here.
   vuln:
-    desc: govulncheck over the module graph.
+    desc: govulncheck over the module graph, for each system of BUILT.
     sources: [go.mod, go.sum, tools/govulncheck.mod, tools/govulncheck.sum, Taskfile.yml]
     generates: [.task/pass/vuln]
     cmds:
       - rm -f .task/pass/vuln
-      - cmd: '{{.GOVULNCHECK}} ./...'
+      - cmd: |
+          bin="$({{.GOVULNCHECK_BUILT}})" || exit 1
+          for goos in {{.BUILT}}; do
+            echo "vuln: GOOS=$goos"
+            GOOS="$goos" "$bin" ./... || exit 1
+          done
         timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/vuln
 
   licenses:
-    desc: Every module the library links is under a licence it may ship with.
+    desc: Every module the library links, on each system of BUILT, is under a licence it may ship with.
     sources: [go.mod, go.sum, tools/go-licenses.mod, tools/go-licenses.sum, Taskfile.yml]
     generates: [.task/pass/licenses]
     cmds:
       - rm -f .task/pass/licenses
-      - cmd: '{{.GOLICENSES}} check ./... --allowed_licenses=Apache-2.0,BSD-2-Clause,BSD-3-Clause,MIT,ISC'
+      - cmd: |
+          bin="$({{.GOLICENSES_BUILT}})" || exit 1
+          for goos in {{.BUILT}}; do
+            echo "licenses: GOOS=$goos"
+            GOOS="$goos" "$bin" check ./... --allowed_licenses=Apache-2.0,BSD-2-Clause,BSD-3-Clause,MIT,ISC || exit 1
+          done
         timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/licenses
 
