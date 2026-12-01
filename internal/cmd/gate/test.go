@@ -78,8 +78,12 @@ func (g gate) without(step string, argv []string) {
 	if slices.Contains(argv, "-race") {
 		return
 	}
-	out, _ := g.output("go", "env", "GOOS", "GOARCH")
-	fmt.Fprintf(g.stdout, "%s: without -race: Go has no race detector for %s, as go list -race says\n", step, strings.Join(strings.Fields(out), "/"))
+	out, err := g.output("go", "env", "GOOS", "GOARCH")
+	system := strings.Join(strings.Fields(out), "/")
+	if err != nil {
+		system = fmt.Sprintf("this system (go env: %v)", err)
+	}
+	fmt.Fprintf(g.stdout, "%s: without -race: Go has no race detector for %s, as go list -race says\n", step, system)
 }
 
 // secondAccount is the skip for t: its own, or, on Windows with no second account named
@@ -142,9 +146,15 @@ func (g gate) buildTestexec(run, goos string) (string, error) {
 
 // removeTestexec removes the testexec at bin, and says so where it is still there.
 func (g gate) removeTestexec(bin string) {
-	_ = os.Remove(bin)
-	if _, err := os.Lstat(bin); !errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(g.stderr, "test: %s is still there after rm -f; on Windows something may hold it open\n", bin)
+	if err := os.Remove(bin); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(g.stderr, "test: %s is still there after rm -f (%v); on Windows something may hold it open\n", bin, err)
+	}
+}
+
+// show prints the file at path to the gate's stdout, saying on its stderr where it cannot.
+func (g gate) show(path string) {
+	if err := cat(g.stdout, path); err != nil {
+		fmt.Fprintf(g.stderr, "test: %v\n", err)
 	}
 }
 
@@ -160,13 +170,15 @@ func (g gate) hatchTests(run string, argv []string, race, exits string) int {
 	if code < 0 {
 		return 1
 	}
-	_ = cat(g.stdout, run+".err")
+	g.show(run + ".err")
 	if code != 0 {
 		return g.red(run, code, exits)
 	}
-	_ = cat(g.stdout, run+".out")
+	g.show(run + ".out")
 	for _, ext := range []string{".out", ".err", ".exits"} {
-		_ = os.Remove(run + ext)
+		if err := os.Remove(run + ext); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			fmt.Fprintf(g.stderr, "test: %v\n", err)
+		}
 	}
 	return 0
 }
@@ -201,9 +213,12 @@ func (g gate) red(run string, code int, exits string) int {
 	}
 	if b, err := os.ReadFile(run + ".exits"); err == nil && len(b) > 0 {
 		fmt.Fprintf(g.stdout, "test: each test binary's start and end, from %s.exits:\n", run)
-		_, _ = g.stdout.Write(b)
+		fmt.Fprint(g.stdout, string(b))
 	}
-	out, _ := os.ReadFile(run + ".out")
+	out, err := os.ReadFile(run + ".out")
+	if err != nil {
+		fmt.Fprintf(g.stderr, "test: %v\n", err)
+	}
 	if last := lastLine(out); last != "" {
 		fmt.Fprintln(g.stdout, last)
 	}

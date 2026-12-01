@@ -151,7 +151,7 @@ func (g gate) goos(args []string) int {
 	if !ok {
 		return 1
 	}
-	for _, goos := range strings.Fields(*list) {
+	for goos := range strings.FieldsSeq(*list) {
 		fmt.Fprintf(g.stdout, "%s: GOOS=%s\n", *name, goos)
 		if err := g.command([]string{"GOOS=" + goos}, append([]string{bin}, set.Args()...)...).Run(); err != nil {
 			return g.code(*name, err)

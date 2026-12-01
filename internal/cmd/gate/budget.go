@@ -40,7 +40,11 @@ func (g gate) budget(args []string) int {
 		fmt.Fprintf(g.stderr, "budget: START is '%s', and wants the second the tier started, as Unix time\n", *start)
 		return 1
 	}
-	hosts, _ := os.ReadFile(budgets)
+	hosts, err := os.ReadFile(budgets)
+	if err != nil {
+		fmt.Fprintf(g.stderr, "budget: %v, and the budgets are read from it\n", err)
+		return 1
+	}
 	row := budgetRowFor(*tier, *host, g.getenv("GITHUB_ACTIONS") != "", string(hosts))
 	if row == "" {
 		fmt.Fprintf(g.stdout, "%s took %d s; no budget for this kind of host (%s), so none applies\n", *tier, time.Now().Unix()-since, *host)
