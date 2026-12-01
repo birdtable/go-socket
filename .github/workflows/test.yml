@@ -180,7 +180,8 @@ jobs:
             echo
             took=$(cat "$RUNNER_TEMP/test.seconds" 2>/dev/null || echo unread)
             warm=$(cat "$RUNNER_TEMP/warm.said" 2>/dev/null || echo "a build it did not report")
-            echo "go test took $took s, after $warm. The line is $cap s, $capped."
+            echo "go test took $took s, after $warm. The line is $cap s, $capped." |
+              tee "$RUNNER_TEMP/took.said"
             echo "The packages, slowest first, in seconds, against the line:"
             echo '```'
             jq -s -r '[.[] | select(.Test == null and (.Action == "pass" or .Action == "fail")
@@ -194,9 +195,21 @@ jobs:
             echo '```'
             jq -s -r '[.[] | select(.Test != null and (.Test | contains("/") | not)
                 and (.Action == "pass" or .Action == "fail"))] | sort_by(-.Elapsed) | .[:10][]
-                | "\(.Elapsed)\t\(.Package)\t\(.Test)"' "$j" | two
+                | "\(.Elapsed)\t\(.Package)\t\(.Test)"' "$j" | two |
+              tee "$RUNNER_TEMP/slowest.tsv"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+          # The same two lists as two notices, so the check run's annotations hold them and
+          # they read with no log: one each, since a step keeps ten notices and the packages
+          # may be more. Each line is joined by an encoded newline, and % encoded first.
+          enc() {
+            tr -d '\r' | awk '{ gsub(/%/, "%25"); gsub(/\t/, " ");
+              printf "%s%s", (NR > 1 ? "%0A" : ""), $0 }'
+          }
+          echo "::notice title=go test against the line::$(cat "$RUNNER_TEMP/took.said" \
+            "$RUNNER_TEMP/packages.tsv" 2>/dev/null | enc)"
+          echo "::notice title=the ten slowest tests::$(cat "$RUNNER_TEMP/slowest.tsv" \
+            2>/dev/null | enc)"
           jq -j 'select(.Action == "build-output") | .Output' "$j"
           red=0
           code=$(cat "$RUNNER_TEMP/test.code" 2>/dev/null || echo unread)
