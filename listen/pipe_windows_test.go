@@ -118,7 +118,11 @@ func rights(s string) (uint32, error) {
 // makes a NamedPipeServerStream of one instance at the name, and "free" closes it. Its input's end
 // ends it, closing what it holds. Progress is off, and only standard output is read: Windows
 // PowerShell writes progress to standard error as CLIXML on an account's first run. Get-Acl cannot
-// read a pipe: Windows PowerShell's file provider says \\.\pipe\ and a name does not exist.
+// read a pipe: Windows PowerShell's file provider says \\.\pipe\ and a name does not exist. It
+// names no cmdlet, New-Object neither, only .NET's types and the language: a cmdlet is found by
+// Windows PowerShell's module analysis, whose cache is in LOCALAPPDATA, the tests' own and empty
+// at each run, so a first cmdlet may read every module on the path, of which a GitHub Windows
+// runner has many.
 const shellScript = `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -128,7 +132,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
   try {
     switch ($verb) {
       'read' {
-        $pipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', $name, [System.IO.Pipes.PipeDirection]::InOut)
+        $pipe = [System.IO.Pipes.NamedPipeClientStream]::new('.', $name, [System.IO.Pipes.PipeDirection]::InOut)
         try {
           $pipe.Connect(10000)
           $acl = $pipe.GetAccessControl()
@@ -138,7 +142,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         }
       }
       'hold' {
-        $held[$name] = New-Object System.IO.Pipes.NamedPipeServerStream($name, [System.IO.Pipes.PipeDirection]::InOut, 1)
+        $held[$name] = [System.IO.Pipes.NamedPipeServerStream]::new($name, [System.IO.Pipes.PipeDirection]::InOut, 1)
         $said = 'ok'
       }
       'free' {
