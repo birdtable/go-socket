@@ -317,11 +317,11 @@ func startAs(t *testing.T, a secondAccount, mode string, vars ...string) *child 
 	var pi windows.ProcessInformation
 	const flags = windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_NO_WINDOW
 	logonStarts.Lock()
-	ok, _, err := createProcessWithLogon.Call(uintptr(unsafe.Pointer(user)), uintptr(unsafe.Pointer(domain)), uintptr(unsafe.Pointer(&pass[0])), 0, uintptr(unsafe.Pointer(app)), uintptr(unsafe.Pointer(&line[0])), flags, uintptr(unsafe.Pointer(&block[0])), uintptr(unsafe.Pointer(wd)), uintptr(unsafe.Pointer(&si)), uintptr(unsafe.Pointer(&pi))) //nolint:gosec // G103: a proc x/sys does not wrap takes its pointers as uintptr, as peer's own does
-	logonStarts.Unlock()
-	if ok&0xffffffff == 0 {
+	if ok, _, err := createProcessWithLogon.Call(uintptr(unsafe.Pointer(user)), uintptr(unsafe.Pointer(domain)), uintptr(unsafe.Pointer(&pass[0])), 0, uintptr(unsafe.Pointer(app)), uintptr(unsafe.Pointer(&line[0])), flags, uintptr(unsafe.Pointer(&block[0])), uintptr(unsafe.Pointer(wd)), uintptr(unsafe.Pointer(&si)), uintptr(unsafe.Pointer(&pi))); ok&0xffffffff == 0 { //nolint:gosec // G103: a proc x/sys does not wrap takes its pointers as uintptr, as peer's own does
+		logonStarts.Unlock()
 		t.Fatalf("CreateProcessWithLogonW as %s: %v", a.name, err)
 	}
+	logonStarts.Unlock()
 	_ = windows.CloseHandle(pi.Thread)
 	ended := make(chan uint32, 1)
 	go func() {
