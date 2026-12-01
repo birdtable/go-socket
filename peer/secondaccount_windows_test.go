@@ -38,9 +38,11 @@ const (
 
 // childBound is how long a test waits on its child before it fails, naming what it waited for
 // and what the child wrote, and ends the child: a bound on a hang, past the child's own minute
-// (secondAccountChild), and no claim of how fast a child is. Run 46611101615 waited on two
-// children for go test's whole -timeout on each Windows runner, which named nothing of theirs.
+// (secondAccountChild), and no claim of how fast a child is.
 const childBound = 3 * time.Minute
+
+// childEndBound is how long a test's cleanup waits for the child to end once it has ended it.
+const childEndBound = time.Minute
 
 // The child's modes.
 const (
@@ -209,7 +211,8 @@ func secondAccountOf(t *testing.T) secondAccount {
 
 // child is the test binary, started as the second account.
 type child struct {
-	// ended has the child's exit code once it has ended.
+	// ended has the child's exit code once it has ended, once: a test that takes it leaves none
+	// for the cleanup, which waits on the process's own end instead.
 	ended <-chan uint32
 	// said is the file the child writes how far it got to, and why it failed.
 	said string
@@ -242,6 +245,20 @@ func (c *child) stuck(what string) string {
 		return fmt.Sprintf("the second account's child was still running %v after its start began, while the test waited for %s, and wrote nothing: it never reached its own code", childBound, what)
 	default:
 		return fmt.Sprintf("the second account's child was still running %v after its start began, while the test waited for %s; it wrote:\n%s", childBound, what, said)
+	}
+}
+
+// wrote says what the child wrote to its file at path, or that it wrote nothing, or why that
+// cannot be read.
+func wrote(path string) string {
+	said, err := os.ReadFile(path)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("what it wrote cannot be read: %v", err)
+	case len(said) == 0:
+		return "it wrote nothing"
+	default:
+		return fmt.Sprintf("it wrote:\n%s", said)
 	}
 }
 
@@ -361,7 +378,10 @@ func startAs(t *testing.T, a secondAccount, mode string, vars ...string) *child 
 	pi := st.pi
 	t.Logf("startAs: the child started, process %d", pi.ProcessId)
 	_ = windows.CloseHandle(pi.Thread)
-	ended := make(chan uint32, 1)
+	// ended carries the exit code once, to whichever wait takes it; gone is closed after, for the
+	// cleanup. Run 46623624998 hung each test's cleanup for go test's whole -timeout: the test had
+	// taken the one code, and the cleanup waited on ended for a second that never came.
+	ended, gone := make(chan uint32, 1), make(chan struct{})
 	go func() {
 		var code uint32
 		if ev, err := windows.WaitForSingleObject(pi.Process, windows.INFINITE); ev != windows.WAIT_OBJECT_0 || err != nil {
@@ -370,11 +390,17 @@ func startAs(t *testing.T, a secondAccount, mode string, vars ...string) *child 
 			code = ^uint32(0)
 		}
 		ended <- code
+		close(gone)
 	}()
 	t.Cleanup(func() {
 		_ = windows.TerminateProcess(pi.Process, 1)
-		<-ended
-		_ = windows.CloseHandle(pi.Process)
+		select {
+		case <-gone:
+			_ = windows.CloseHandle(pi.Process)
+		case <-time.After(childEndBound):
+			// The handle stays open: the goroutine still waits on it.
+			t.Errorf("the second account's child, process %d, was still running %v after TerminateProcess; %s", pi.ProcessId, childEndBound, wrote(said))
+		}
 	})
 	return &child{ended: ended, said: said, late: bound.Done(), deadline: deadline}
 }
