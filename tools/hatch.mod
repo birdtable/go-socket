@@ -6,9 +6,10 @@ tool github.com/birdtable/hatch/cmd/hatch
 
 require (
 	github.com/birdtable/go-files v0.16.1 // indirect
-	github.com/birdtable/go-proc v0.16.0 // indirect
-	github.com/birdtable/hatch v0.7.0 // indirect
+	github.com/birdtable/go-proc v0.21.0 // indirect
+	github.com/birdtable/hatch v0.12.0 // indirect
 	github.com/bitfield/gotestdox v0.2.2 // indirect
+	github.com/dlclark/regexp2 v1.12.0 // indirect
 	github.com/ebitengine/purego v0.11.2 // indirect
 	github.com/fatih/color v1.18.0 // indirect
 	github.com/go-ole/go-ole v1.2.6 // indirect
@@ -17,6 +18,7 @@ require (
 	github.com/power-devops/perfstat v0.0.0-20260805114148-88456608a4f6 // indirect
 	github.com/shirou/gopsutil/v4 v4.26.10 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
+	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/mod v0.42.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
