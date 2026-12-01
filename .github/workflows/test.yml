@@ -104,6 +104,12 @@ jobs:
             race=; why="go finds no C compiler for cgo here"
           fi
           echo "${why:-with -race}" > "$RUNNER_TEMP/race"
+          # Untimed, the cold build first: each package's test binary, built as the run below
+          # builds it and run by nobody, so the time below is the tests', as a tier on a warm
+          # machine spends it. A build that fails here fails go test below, which names it.
+          if ! go test $race -c -o "$RUNNER_TEMP/warm/" ./... > "$RUNNER_TEMP/warm.log" 2>&1; then
+            echo "the untimed build failed; go test below names why"
+          fi
           rc=0
           start=$SECONDS
           go test -json $race -shuffle=on -count=1 ./... > "$RUNNER_TEMP/test.json" || rc=$?
@@ -151,7 +157,7 @@ jobs:
           # what spends a run's time is read from the run itself.
           {
             echo
-            echo "go test took $(cat "$RUNNER_TEMP/test.seconds" 2>/dev/null || echo unread) s."
+            echo "go test took $(cat "$RUNNER_TEMP/test.seconds" 2>/dev/null || echo unread) s, after an untimed build."
             echo "The packages, slowest first, in seconds:"
             echo '```'
             jq -s -r '[.[] | select(.Test == null and (.Action == "pass" or .Action == "fail")
