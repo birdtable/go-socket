@@ -137,7 +137,8 @@ jobs:
           "deleted the second account $name"
       # Counts the passed, failed and skipped tests and subtests, writes them to the job summary
       # and the log with go test's time, each package's against the line and the ten slowest
-      # tests', and fails if go test failed, any test failed or was skipped, or none passed.
+      # tests', and fails if go test failed, any test failed or was skipped, none passed, or any
+      # package took longer than the line.
       # A red run is named by internal/cmd/testred, as the tiers name theirs: each failed test,
       # test that never ended (the one go test's -timeout stopped, whose panic names no test as
       # failed), failed package and failed build, with its output.
@@ -160,7 +161,7 @@ jobs:
           # The time go test took, each package's against the line, and the ten slowest tests,
           # subtests apart, so what spends a run's time is read from the run itself. The line is
           # 75% of the tier budget: 45 s of 60 s on Linux and Windows, and darwin's 15 s budget as
-          # it stands. Nothing fails on it yet: that step comes with the cuts.
+          # it stands. A package over the line fails the run, below.
           cap=45; capped="75% of the 60 s budget"
           if [ "$RUNNER_OS" = macOS ]; then cap=15; capped="darwin's budget as it stands"; fi
           # Seconds to two places, and each package over or under the line.
@@ -176,7 +177,8 @@ jobs:
                 and .Elapsed != null)] | sort_by(-.Elapsed) | .[]
                 | "\(.Elapsed)\t\(.Action)\t\(.Package)"' "$j" | two |
               awk -F'\t' -v OFS='\t' -v cap="$cap" \
-                '{ print $1, ($1 > cap ? "over" : "under"), $2, $3 }'
+                '{ print $1, ($1 > cap ? "over" : "under"), $2, $3 }' |
+              tee "$RUNNER_TEMP/packages.tsv"
             echo '```'
             echo "The ten slowest tests, subtests apart, in seconds:"
             echo '```'
@@ -202,6 +204,17 @@ jobs:
           if [ "$skipped" != 0 ]; then
             echo "skipped, which this workflow allows none of:"
             jq -r 'select(.Test != null and .Action == "skip") | .Package + " " + .Test' "$j"
+            red=1
+          fi
+          # A package over the line fails the run, whatever its tests said: the line is the tier's
+          # time on a warm machine, and a run that read no package's time is read as over it.
+          if [ ! -s "$RUNNER_TEMP/packages.tsv" ]; then
+            echo "no package's time was read, so none is known to be under the line"
+            red=1
+          elif awk -F'\t' '$2 == "over" { n++ } END { exit (n == 0) }' "$RUNNER_TEMP/packages.tsv"
+          then
+            echo "over the line of $cap s, $capped, which fails the run:"
+            awk -F'\t' '$2 == "over" { print $1 " s " $4 }' "$RUNNER_TEMP/packages.tsv"
             red=1
           fi
           exit "$red"
