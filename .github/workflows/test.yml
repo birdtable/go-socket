@@ -131,7 +131,7 @@ jobs:
           # The tests the test tier leaves to release, as the Taskfile's test task skips them:
           # release-tier.yml runs them on every system a tag claims, and this run is the tier's,
           # held to its line. TestCISkipsWhatTheTestTierLeavesToRelease holds the two to one.
-          skip='^TestTheVersionCheckRefusesAnythingButOneTag$'
+          skip='^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing)$'
           rc=0
           start=$SECONDS
           go test -json $race -shuffle=on -count=1 ./... -skip "$skip" > "$RUNNER_TEMP/test.json" \
@@ -208,10 +208,35 @@ jobs:
                 | "\(.Elapsed)\t\(.Package)\t\(.Test)"' "$j" | two |
               tee "$RUNNER_TEMP/slowest.tsv"
             echo '```'
+            # Where each package over the line spent it, from its own events' times, in seconds
+            # after its first: its first test's start, its last test's end, its own end, and its
+            # tests' time summed, subtests apart. An end long after the last test's is time the
+            # package spent with no test running, which no test's own time shows.
+            echo "Each package over the line, in seconds after its start:"
+            echo '```'
+            jq -s -r --argjson cap "$cap" '
+              def at: .Time | capture("T(?<h>[0-9]+):(?<m>[0-9]+):(?<s>[0-9.]+)")
+                | (.h | tonumber) * 3600 + (.m | tonumber) * 60 + (.s | tonumber);
+              def two: . * 100 | round / 100;
+              def ended: .Action == "pass" or .Action == "fail" or .Action == "skip";
+              [.[] | select(.Time != null and .Package != null)] | group_by(.Package)[]
+              | . as $p | ([$p[] | select(.Test == null and ended)][0]) as $end
+              | select($end != null and ($end.Elapsed // 0) > $cap)
+              | ([$p[] | at] | min) as $t0
+              | ([$p[] | select(.Test != null and .Action == "run") | at] | min) as $run
+              | ([$p[] | select(.Test != null and ended) | at] | max) as $last
+              | ([$p[] | select(.Test != null and (.Test | contains("/") | not) and ended)
+                  | .Elapsed // 0] | add) as $sum
+              | "\($end.Package)\tfirst test \(($run - $t0) | two)"
+                + "\tlast test end \(($last - $t0) | two)\tend \((($end | at) - $t0) | two)"
+                + "\ttests summed \($sum | two)"' "$j" | tr -d '\r' |
+              tee "$RUNNER_TEMP/spent.tsv"
+            echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
-          # The same two lists as two notices, so the check run's annotations hold them and
-          # they read with no log: one each, since a step keeps ten notices and the packages
-          # may be more. Each line is joined by an encoded newline, and % encoded first.
+          # The same lists as notices, so the check run's annotations hold them and they read
+          # with no log: one a list, since a step keeps ten notices and the packages may be
+          # more, and the third only where a package is over the line. Each line is joined by an
+          # encoded newline, and % encoded first.
           enc() {
             tr -d '\r' | awk '{ gsub(/%/, "%25"); gsub(/\t/, " ");
               printf "%s%s", (NR > 1 ? "%0A" : ""), $0 }'
@@ -220,6 +245,10 @@ jobs:
             "$RUNNER_TEMP/packages.tsv" 2>/dev/null | enc)"
           echo "::notice title=the ten slowest tests::$(cat "$RUNNER_TEMP/slowest.tsv" \
             2>/dev/null | enc)"
+          if [ -s "$RUNNER_TEMP/spent.tsv" ]; then
+            echo "::notice title=where each package over the line spent it::$(enc \
+              < "$RUNNER_TEMP/spent.tsv")"
+          fi
           jq -j 'select(.Action == "build-output") | .Output' "$j"
           red=0
           code=$(cat "$RUNNER_TEMP/test.code" 2>/dev/null || echo unread)
