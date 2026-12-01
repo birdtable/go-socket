@@ -349,6 +349,14 @@ tasks:
     # sets it. The script refuses any TIER but the two.
     vars:
       TIER: pre-push
+      # RACE is -race where Go has a race detector for the system go builds for, and empty
+      # where it has none (windows/arm64, say), which the run then says: go list -race says
+      # which. Any other failure of go list stops the task with what it said, so a broken
+      # toolchain never drops the race detector. test-release and release-tests take the same.
+      RACE: &race
+        sh: |
+          if out="$(CGO_ENABLED=1 go list -race -f ok runtime 2>&1)"; then echo -race; exit 0; fi
+          case "$out" in *"-race is not supported on "*) ;; *) echo "$out" >&2; exit 1;; esac
     cmds:
       # pre-push's run and release's are one script, test-release's an alias of
       # this one, so the two are judged alike and keep what a failure leaves alike.
@@ -408,6 +416,7 @@ tasks:
       - cmd: &test-run |
           {{if eq .TIER "release"}}flags='-count=1 -shuffle=on'; skip='^TestTheVersionCheckRefusesAnythingButOneTag$'; race=''{{else if eq .TIER "pre-push"}}flags=''; skip='^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing|TestThePushTiersWallTimeIsOnlyAHangGuard)$'; race='atexit_sleep_ms=0'{{else}}echo "test: TIER is '{{.TIER}}', and wants pre-push or release" >&2; exit 1{{end}}
           if [ -n "$race" ]; then GORACE="${GORACE:+$GORACE }$race"; export GORACE; fi
+          {{if not .RACE}}echo "test: without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says"{{end}}
           {{if or (eq .TIER "release") (eq OS "windows")}}through=testexec{{else}}through=''{{end}}
           mkdir -p "{{toSlash .ROOT_DIR}}/build"
           run="{{toSlash .ROOT_DIR}}/build/test-$$-{{now | date "20060102T150405.000000000"}}"
@@ -419,7 +428,7 @@ tasks:
             set -- -exec "'$run.testexec{{exeExt}}'"
             exits=", each test binary's start and end in $run.exits"
           fi
-          CGO_ENABLED=1 GO_SOCKET_TEST_EXITS="$run.exits" {{.HATCH}} tests --timeout 9m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red -race "$@" $flags -timeout=9m -skip "$skip" ./... >"$run.out" 2>"$run.err" || code=$?
+          CGO_ENABLED=1 GO_SOCKET_TEST_EXITS="$run.exits" {{.HATCH}} tests --timeout 9m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} "$@" $flags -timeout=9m -skip "$skip" ./... >"$run.out" 2>"$run.err" || code=$?
           if [ -n "$through" ]; then
             rm -f "$run.testexec{{exeExt}}"
             if [ -e "$run.testexec{{exeExt}}" ]; then echo "test: $run.testexec{{exeExt}} is still there after rm -f; on Windows something may hold it open" >&2; fi
@@ -441,15 +450,20 @@ tasks:
     desc: "test as release runs it: every race test but release-tests' one, each run again (-count=1), in shuffled order."
     vars:
       TIER: release
+      RACE: *race
     cmds:
       - cmd: *test-run
         timeout: 20m
 
   release-tests:
     internal: true
-    desc: The race test that pre-push leaves to release, alone, judged by hatch tests.
+    desc: The race test that pre-push leaves to release, alone, judged by hatch tests, with -race where Go has a race detector, as test's RACE says.
+    vars:
+      RACE: *race
     cmds:
-      - cmd: CGO_ENABLED=1 {{.HATCH}} tests --timeout 9m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red -race -count=1 -timeout=9m -run '^TestTheVersionCheckRefusesAnythingButOneTag$' .
+      - cmd: |
+          {{if not .RACE}}echo "release-tests: without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says"{{end}}
+          CGO_ENABLED=1 {{.HATCH}} tests --timeout 9m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -count=1 -timeout=9m -run '^TestTheVersionCheckRefusesAnythingButOneTag$' .
         timeout: 10m
 
   lint:

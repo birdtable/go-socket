@@ -477,6 +477,65 @@ func TestTheReleaseTestIsSkippedInPrePushAndRunInRelease(t *testing.T) {
 	}
 }
 
+// TestTheRaceTestsRaceWhereGoHasARaceDetector holds the race flag of test, test-release and
+// release-tests, the three runs of hatch tests, to Go's own answer, from go-task's dry run of
+// test and release, which runs nothing: for a system with a race detector, linux/amd64, each run
+// has -race and none says it runs without; for one with none, windows/arm64 and freebsd/arm64, no
+// run has -race and each says it runs without, and why; and go list failing for any other
+// reason, a bad GOFLAGS here, stops the run with what go said, never dropping -race.
+//
+// What it costs when this fails: release goes red at every run on windows-11-arm, where go test
+// refuses -race, and every tag's release-tier run with it; a run without the race detector says
+// nothing of it; or a broken toolchain drops the race detector on a system that has one.
+func TestTheRaceTestsRaceWhereGoHasARaceDetector(t *testing.T) {
+	t.Parallel()
+	bin := taskBin(t)
+	const without = `without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says`
+	hatchTests := regexp.MustCompile(`(?m)^.*hatch tests --timeout .*$`)
+	for _, c := range []struct {
+		env  []string
+		race bool
+	}{
+		{[]string{"GOOS=linux", "GOARCH=amd64"}, true},
+		{[]string{"GOOS=windows", "GOARCH=arm64"}, false},
+		{[]string{"GOOS=freebsd", "GOARCH=arm64"}, false},
+	} {
+		t.Run(strings.Join(c.env, " "), func(t *testing.T) {
+			t.Parallel()
+			cmd := goTask(t, bin, "--dry", "test", "release", "VERSION=v0.1.1")
+			isolate(cmd)
+			cmd.Env = append(cmd.Env, c.env...)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("task --dry test release: %v:\n%s", err, out)
+			}
+			runs := hatchTests.FindAllString(string(out), -1)
+			if len(runs) != 3 {
+				t.Fatalf("task --dry test release ran hatch tests %d times, and wants 3, test's, test-release's and release-tests':\n%s", len(runs), out)
+			}
+			for _, run := range runs {
+				if has := slices.Contains(strings.Fields(run), "-race"); has != c.race {
+					t.Errorf("hatch tests runs with -race: %v, and wants %v: %s", has, c.race, run)
+				}
+			}
+			n := strings.Count(string(out), without)
+			if want := map[bool]int{true: 0, false: 3}[c.race]; n != want {
+				t.Errorf("%d runs say %q, and want %d:\n%s", n, without, want, out)
+			}
+		})
+	}
+	t.Run("GOFLAGS=-mod=bogus", func(t *testing.T) {
+		t.Parallel()
+		cmd := goTask(t, bin, "--dry", "test")
+		isolate(cmd)
+		cmd.Env = append(cmd.Env, "GOFLAGS=-mod=bogus")
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "-mod=bogus") {
+			t.Errorf("task --dry test with go list failing: %v, and did not stop with go's line:\n%s", err, out)
+		}
+	})
+}
+
 // exportsRace is the line of each tier's test run that adds its race to GORACE, and the only line
 // of the two tiers that names GORACE: TestPrePushTakesTestsFromTheCacheAndReleaseRunsEveryOne wants
 // it right after the line that sets race, as go-task's dry run prints them.
