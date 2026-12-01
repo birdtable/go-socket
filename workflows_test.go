@@ -57,8 +57,9 @@ func TestEveryWorkflowIsPinnedReadOnlyAndHoldsNoSecret(t *testing.T) {
 
 // TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing holds release-tier.yml to
 // its job: started by hand alone, with the full sha and the tag as required inputs; the checkout is
-// that sha; one job each on Linux, Windows and macOS runs go tool task release; one run of a sha at
-// a time; nothing is published.
+// that sha; one job each on Linux, Windows and macOS runs go tool task release, capped at 40 minutes,
+// three times the slowest job of the first green run (6m42s, 12m40s, 4m33s); one run of a sha at a
+// time; nothing is published.
 //
 // What it costs when this fails: the release tier runs at a commit other than the one a run says
 // it proved, on fewer systems than a tag claims, on a push or a pull request, or publishes a tag.
@@ -76,6 +77,7 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 		{"runs the release tier through go-task", `task release VERSION="\$VERSION"`},
 		{"names its run by the tag and the sha", `(?m)^run-name: release-tier \$\{\{ inputs\.version \}\} at \$\{\{ inputs\.sha \}\}$`},
 		{"prints the sha it runs at", `echo "the release tier runs at \$head"`},
+		{"caps each job at 40 minutes, three times the first green run's slowest", `(?m)^    timeout-minutes: 40\n`},
 	} {
 		if !regexp.MustCompile(want.re).MatchString(text) {
 			t.Errorf("release-tier.yml: it does not hold that it %s (/%s/)", want.what, want.re)

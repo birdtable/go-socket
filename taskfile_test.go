@@ -1455,9 +1455,11 @@ func TestTheAPIGateRunsInPrePushAndRelease(t *testing.T) {
 
 // TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang holds the timeout of each command of the
 // release members that build a tool, download modules or build for a system (tidy, systems, lint, api,
-// size, verify, gorelease, changelog) to 10 minutes or more. A cold CI runner builds apidiff,
-// gorelease and golangci-lint from nothing and downloads the module graph, and a timeout of 2 minutes
-// there failed api by speed (the first release-tier run); the Mac's budget judges speed.
+// size, verify, gorelease, changelog) to 10 minutes or more, and test-release's to 20 minutes or more.
+// A cold CI runner builds apidiff, gorelease and golangci-lint from nothing and downloads the module
+// graph, and a timeout of 2 minutes there failed api by speed (the first release-tier run); the Mac's
+// budget judges speed. test-release runs every race test again on a runner shared with every other
+// member, and 10 minutes cut it short on macOS (release-tier run 46536882398).
 //
 // What it costs when this fails: the release tier fails a member on a cold runner for being slow, and
 // a tag waits on a rerun, with nothing hung.
@@ -1467,15 +1469,21 @@ func TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, task := range []string{"tidy", "systems", "lint", "api", "size", "verify", "gorelease", "changelog"} {
-		block := taskBlock(t, string(raw), task)
+	for _, row := range []struct {
+		task  string
+		least int
+	}{
+		{"tidy", 10}, {"systems", 10}, {"lint", 10}, {"api", 10}, {"size", 10}, {"verify", 10}, {"gorelease", 10}, {"changelog", 10},
+		{"test-release", 20},
+	} {
+		block := taskBlock(t, string(raw), row.task)
 		found := regexp.MustCompile(`timeout: (\d+)m`).FindAllStringSubmatch(block, -1)
 		if len(found) == 0 {
-			t.Errorf("%s has no timeout in minutes", task)
+			t.Errorf("%s has no timeout in minutes", row.task)
 		}
 		for _, m := range found {
-			if n, _ := strconv.Atoi(m[1]); n < 10 {
-				t.Errorf("%s has a timeout of %d minutes, and want 10 or more: it guards a hang, not speed", task, n)
+			if n, _ := strconv.Atoi(m[1]); n < row.least {
+				t.Errorf("%s has a timeout of %d minutes, and want %d or more: it guards a hang, not speed", row.task, n, row.least)
 			}
 		}
 	}

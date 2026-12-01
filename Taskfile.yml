@@ -440,7 +440,7 @@ tasks:
       TIER: release
     cmds:
       - cmd: *test-run
-        timeout: 10m
+        timeout: 20m
 
   release-tests:
     internal: true
