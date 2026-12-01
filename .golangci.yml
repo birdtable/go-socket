@@ -310,17 +310,24 @@ linters:
         # The register (peer-identity): the other raw system call
         # is Call on a DLL's proc, a Proc or a LazyProc of syscall or of
         # x/sys/windows; analyze-types names it by its type, so the row sees
-        # it however the proc was reached. Two calls are excepted below, each
+        # it however the proc was reached. Three calls are excepted below, each
         # by its file and the whole of its own line, so a second call in the
         # same file is red: peer_windows.go's ImpersonateNamedPipeClient, which
-        # takes on the pipe client's token to read who it is, and
+        # takes on the pipe client's token to read who it is;
         # peer_windows_test.go's CreateRestrictedToken, which makes the
         # restricted token a test impersonates to dial as an account that is
-        # not its own. x/sys/windows v0.50.0 wraps neither: its
+        # not its own; and secondaccount_windows_test.go's
+        # CreateProcessWithLogonW, which starts the test binary as a second
+        # local account from its name and password, the one way to run as a
+        # real other account that needs no privilege an administrator lacks.
+        # The third starts a process as another account, so it is a test
+        # file's alone: no file the package builds may call it, and
+        # TestTheThirdProcIsATestFilesAlone holds its rows to a _test.go path.
+        # x/sys/windows v0.50.0 wraps none of the three: its
         # zsyscall_windows.go is generated from the calls it lists, and these
-        # two are not among them.
+        # are not among them.
         - pattern: ^(syscall|windows)\.(Lazy)?Proc\.Call$
-          msg: "security (peer-identity): no raw system call through a DLL's proc (Call on a Proc or LazyProc, of syscall or x/sys/windows) in any file; the two x/sys does not wrap are excepted by their own source lines"
+          msg: "security (peer-identity): no raw system call through a DLL's proc (Call on a Proc or LazyProc, of syscall or x/sys/windows) in any file; the three x/sys does not wrap are excepted by their own source lines"
         # The register (peer-identity): a Call row alone misses
         # a Call through an embedded field or an interface, and a proc
         # retargeted on an excepted line. So the proc's acquisition is red too,
@@ -329,25 +336,25 @@ linters:
         # a proc taken from it (LazyDLL.NewProc, DLL.FindProc and
         # DLL.MustFindProc and their ByOrdinal forms) or its address read
         # (GetProcAddress and GetProcAddressByOrdinal), of syscall or
-        # x/sys/windows, in every file. The two acquisitions the Call row
+        # x/sys/windows, in every file. The three acquisitions the Call row
         # excepts are excepted below, each by its file and the whole of its
         # own line, which names the DLL and the proc, so a proc retargeted
         # there is red.
         - pattern: ^(syscall|windows)\.(NewLazyDLL|NewLazySystemDLL|LoadDLL|MustLoadDLL|LoadLibrary|LoadLibraryEx|GetProcAddress|GetProcAddressByOrdinal|LazyDLL\.NewProc|DLL\.(Must)?FindProc(ByOrdinal)?)$
-          msg: "security (peer-identity): no DLL loaded or proc taken from one (NewLazyDLL, NewLazySystemDLL, LoadDLL, LoadLibrary, NewProc, FindProc, GetProcAddress and kin, of syscall or x/sys/windows) in any file; the two procs x/sys does not wrap are excepted by their own source lines"
-        # The two excepted procs are used on their own Call lines alone. There
+          msg: "security (peer-identity): no DLL loaded or proc taken from one (NewLazyDLL, NewLazySystemDLL, LoadDLL, LoadLibrary, NewProc, FindProc, GetProcAddress and kin, of syscall or x/sys/windows) in any file; the three procs x/sys does not wrap are excepted by their own source lines"
+        # The three excepted procs are used on their own Call lines alone. There
         # forbidigo names the whole selector (impersonateNamedPipeClient.Call),
         # which the Call row holds by its line; anywhere else the variable
         # stands alone (copied, embedded in a struct, held as an interface)
-        # and this row is red, so no other line calls either proc.
-        - pattern: ^(peer\.)?(impersonateNamedPipeClient|createRestrictedToken)$
-          msg: "security (peer-identity): an excepted proc (impersonateNamedPipeClient, createRestrictedToken) is used on its own Call line alone, never copied, embedded or held as an interface"
+        # and this row is red, so no other line calls any of them.
+        - pattern: ^(peer\.)?(impersonateNamedPipeClient|createRestrictedToken|createProcessWithLogon)$
+          msg: "security (peer-identity): an excepted proc (impersonateNamedPipeClient, createRestrictedToken, createProcessWithLogon) is used on its own Call line alone, never copied, embedded or held as an interface"
         # The four types' exported fields (LazyDLL's Name and System, LazyProc's
         # and Proc's Name, DLL's Name and Handle, Proc's Dll) can load a DLL or
         # retarget a proc with no call above: LazyProc.Name is read at its
         # first Find, so a write of impersonateNamedPipeClient.Name anywhere in
         # peer would make its excepted Call line call another proc. Each field
-        # is red at every mention. The two procs'
+        # is red at every mention. The three procs'
         # Addr and Find also pass the rows here; the address they give is
         # called only by the Syscall family, which the raw-call row holds in
         # every file, so that row closes this route and is not relaxed.
@@ -356,7 +363,7 @@ linters:
         # The types themselves are refused at each mention: a literal
         # &windows.LazyDLL{...} loads a DLL with no call above, and its NewProc
         # and Call, promoted through an embedding or called through an
-        # interface, go by another name. The two excepted lines name
+        # interface, go by another name. The three excepted lines name
         # no type.
         - pattern: ^(syscall|windows)\.(Lazy)?(DLL|Proc)$
           msg: "security (peer-identity): no DLL or proc type (DLL, LazyDLL, Proc, LazyProc, of syscall or x/sys/windows) is named in any file, as a literal, a field, a parameter or an interface's return"
@@ -551,6 +558,13 @@ linters:
       - path: ^listen/[^/]+_test\.go$
         linters: [forbidigo]
         text: "cli\\.config\\.3:"
+      # peer's second-account tests read the account's name and password,
+      # which testkit keeps for them, and the path, system folder and race
+      # options they hand the child they start as that account; a library has
+      # no config package.
+      - path: ^peer/secondaccount_windows_test\.go$
+        linters: [forbidigo]
+        text: "cli\\.config\\.3:"
       # a listen test starts only the test binary again, or sh with a fixed line
       # to hand it a socket; nothing it starts is read from outside the test.
       - path: ^listen/[^/]+_test\.go$
@@ -626,10 +640,10 @@ linters:
       - path: ^listen/listen_unix_test\.go$
         linters: [forbidigo]
         source: "t\\.Skip\\(\"root writes every file\"\\)"
-      # The register (peer-identity): the two calls through a
+      # The register (peer-identity): the three calls through a
       # DLL's proc that x/sys/windows does not wrap, each pinned to its file
       # and to the whole of its own line, from the tab to the brace (and the
-      # test's nolint after it); the row's comment says what each is. A rule
+      # tests' nolint after it); the row's comment says what each is. A rule
       # here names no line number, so a byte-for-byte copy of either whole
       # line in the same file would be excepted too; any other call is red.
       - path: ^peer/peer_windows\.go$
@@ -640,8 +654,15 @@ linters:
         linters: [forbidigo]
         text: "security \\(peer-identity\\): no raw system call through a DLL's proc"
         source: "^\\tif ok, _, err := createRestrictedToken\\.Call\\(uintptr\\(p\\), 0, uintptr\\(len\\(off\\)\\), offp, 0, 0, uintptr\\(len\\(only\\)\\), onlyp, uintptr\\(unsafe\\.Pointer\\(&r\\)\\)\\); ok&0xffffffff == 0 \\{ //nolint:gosec // G103: a proc x/sys does not wrap takes its pointers as uintptr, as peer's own does$"
+      # The third, CreateProcessWithLogonW, starts a process as another
+      # account: its rows name a _test.go file alone, which
+      # TestTheThirdProcIsATestFilesAlone holds.
+      - path: ^peer/secondaccount_windows_test\.go$
+        linters: [forbidigo]
+        text: "security \\(peer-identity\\): no raw system call through a DLL's proc"
+        source: "^\\tif ok, _, err := createProcessWithLogon\\.Call\\(uintptr\\(unsafe\\.Pointer\\(user\\)\\), uintptr\\(unsafe\\.Pointer\\(domain\\)\\), uintptr\\(unsafe\\.Pointer\\(&pass\\[0\\]\\)\\), 0, uintptr\\(unsafe\\.Pointer\\(app\\)\\), uintptr\\(unsafe\\.Pointer\\(&line\\[0\\]\\)\\), flags, uintptr\\(unsafe\\.Pointer\\(&block\\[0\\]\\)\\), uintptr\\(unsafe\\.Pointer\\(wd\\)\\), uintptr\\(unsafe\\.Pointer\\(&si\\)\\), uintptr\\(unsafe\\.Pointer\\(&pi\\)\\)\\); ok&0xffffffff == 0 \\{ //nolint:gosec // G103: a proc x/sys does not wrap takes its pointers as uintptr, as peer's own does$"
       # The register (peer-identity): the acquisitions of those
-      # two procs, each pinned to its file and to the whole of its own line,
+      # three procs, each pinned to its file and to the whole of its own line,
       # which names advapi32.dll and the proc; one line yields the DLL's and
       # the proc's finding, and both are excepted. A proc retargeted, or a
       # DLL other than advapi32.dll named, is red.
@@ -653,3 +674,7 @@ linters:
         linters: [forbidigo]
         text: "security \\(peer-identity\\): no DLL loaded or proc taken from one"
         source: "^var createRestrictedToken = windows\\.NewLazySystemDLL\\(\"advapi32\\.dll\"\\)\\.NewProc\\(\"CreateRestrictedToken\"\\) //nolint:gochecknoglobals // arch\\.ports\\.12: a proc is loaded once, as x/sys keeps its own$"
+      - path: ^peer/secondaccount_windows_test\.go$
+        linters: [forbidigo]
+        text: "security \\(peer-identity\\): no DLL loaded or proc taken from one"
+        source: "^var createProcessWithLogon = windows\\.NewLazySystemDLL\\(\"advapi32\\.dll\"\\)\\.NewProc\\(\"CreateProcessWithLogonW\"\\) //nolint:gochecknoglobals // arch\\.ports\\.12: a proc is loaded once, as x/sys keeps its own$"
