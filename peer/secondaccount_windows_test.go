@@ -208,13 +208,21 @@ func startAs(t *testing.T, a secondAccount, mode string, vars ...string) *child 
 		childModeVar + "=" + mode,
 		childSaidVar + "=" + said,
 	}, vars...)
-	block, err := windows.UTF16FromString(strings.Join(env, "\x00") + "\x00")
-	if err != nil {
-		t.Fatal(err)
+	// The block is each NAME=value ending in a NUL, and a NUL more at its end. UTF16FromString
+	// refuses a string that holds a NUL, so each is encoded alone, its own NUL ending it.
+	var block []uint16
+	for _, kv := range env {
+		u, err := windows.UTF16FromString(kv)
+		if err != nil {
+			name, _, _ := strings.Cut(kv, "=")
+			t.Fatalf("the child's environment block: %s holds a NUL", name)
+		}
+		block = append(block, u...)
 	}
+	block = append(block, 0)
 	user, err := windows.UTF16PtrFromString(a.name)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%s holds a NUL", testkit.OtherAccountVar)
 	}
 	domain, err := windows.UTF16PtrFromString(".")
 	if err != nil {
