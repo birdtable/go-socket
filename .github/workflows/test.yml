@@ -3,9 +3,10 @@
 # hand: a pull request lands on a green run, since the pre-push hook runs the leak tier alone.
 #
 # macOS runs the tests alone, one job: birdtable's org shares a few macOS runners at once, and
-# only the tests need a Mac. The checks job runs fmt, tidy, the build and vet, lint, api, vuln,
-# licenses, size and secrets on ubuntu-latest, and each check that reads one system's build reads
-# darwin, windows and linux in turn by GOOS, so no system's files go unread.
+# only the tests need a Mac. The checks job runs fmt, the Taskfile lint, tidy, the build and
+# vet, lint, api, vuln, licenses, size and secrets on ubuntu-latest, and each check that reads
+# one system's build reads darwin, windows and linux in turn by GOOS, so no system's files go
+# unread.
 #
 # A newer run of one ref cancels the one still going, and so frees its macOS runner. It holds no
 # secret, and its token reads the repository's contents alone. Every module is fetched through
