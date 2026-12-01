@@ -335,7 +335,7 @@ func startAs(t *testing.T, a secondAccount, mode string, vars ...string) *child 
 	}
 	done, gaveUp := make(chan started), make(chan struct{})
 	go func() {
-		pi, err := logon(user, domain, pass, app, line, block, wd)
+		pi, err := logon(logonArgs{user: user, domain: domain, pass: pass, app: app, line: line, block: block, wd: wd})
 		clear(pass)
 		<-logonStarts
 		select {
@@ -379,10 +379,18 @@ func startAs(t *testing.T, a secondAccount, mode string, vars ...string) *child 
 	return &child{ended: ended, said: said, late: bound.Done(), deadline: deadline}
 }
 
-// logon is CreateProcessWithLogonW as user, of domain, with the password pass, starting app with
-// the command line line, the environment block block and the folder wd, with no window and no
-// profile loaded, and gives the process and its first thread, which the caller closes.
-func logon(user, domain *uint16, pass []uint16, app *uint16, line, block []uint16, wd *uint16) (windows.ProcessInformation, error) {
+// logonArgs is what logon passes CreateProcessWithLogonW, each UTF-16 and NUL-ended: the account
+// user of domain, its password pass, the binary app, its command line line, its environment block
+// block (NUL-ended twice) and its folder wd.
+type logonArgs struct {
+	user, domain, app, wd *uint16
+	pass, line, block     []uint16
+}
+
+// logon is CreateProcessWithLogonW with in, with no window and no profile loaded, and gives the
+// process and its first thread, which the caller closes.
+func logon(in logonArgs) (windows.ProcessInformation, error) {
+	user, domain, pass, app, line, block, wd := in.user, in.domain, in.pass, in.app, in.line, in.block, in.wd
 	var si windows.StartupInfo
 	si.Cb = uint32(unsafe.Sizeof(si))
 	var pi windows.ProcessInformation
