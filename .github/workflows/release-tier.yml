@@ -1,9 +1,9 @@
-# Runs the release tier, go tool task release, once on each of GitHub's hosted runners, Linux, Windows
-# and macOS, at the commit a person names: a run by hand, with that commit's full sha and the tag the
-# notes are for (as v0.7.0), and never by anything else. It publishes nothing: no tag, no release, no
-# push, and its token reads the repository's contents alone. It holds no secret. Every module is
-# fetched through the public Go module proxy alone, and nothing is kept in the Actions cache. A run
-# of one sha is the only one of that sha at a time. A macOS job the hosted pool never gives a runner
+# Runs the release tier, go tool task release, once on each of GitHub's hosted runners, Linux and
+# Windows on amd64 and arm64 and macOS on arm64, at the commit a person names: a run by hand, with
+# that commit's full sha and the tag the notes are for (as v0.7.0), and never by anything else. It
+# publishes nothing: no tag, no release, no push, and its token reads the repository's contents
+# alone. It holds no secret. Every module is fetched through the public Go module proxy alone, and
+# nothing is kept in the Actions cache. A run of one sha is the only one of that sha at a time. A macOS job the hosted pool never gives a runner
 # ends cancelled with no step run; it wants a rerun, not a debug. On Windows the job makes a local
 # account of its own, with a password made in the job and masked, for peer's tests of a second
 # account, and deletes it after the tier on every path.
@@ -38,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     env:

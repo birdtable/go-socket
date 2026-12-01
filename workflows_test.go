@@ -58,9 +58,10 @@ func TestEveryWorkflowIsPinnedReadOnlyAndHoldsNoSecret(t *testing.T) {
 
 // TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing holds release-tier.yml to
 // its job: started by hand alone, with the full sha and the tag as required inputs; the checkout is
-// that sha; one job each on Linux, Windows and macOS runs go tool task release, capped at 40 minutes,
-// three times the slowest job of the first green run (6m42s, 12m40s, 4m33s); one run of a sha at a
-// time; nothing is published.
+// that sha; one job each on Linux and Windows on amd64 and arm64, and on macOS on arm64, runs go
+// tool task release, capped at 40 minutes, three times the slowest job of the first green run
+// (6m42s, 12m40s, 4m33s), each to its end whatever another does; one run of a sha at a time;
+// nothing is published.
 //
 // What it costs when this fails: the release tier runs at a commit other than the one a run says
 // it proved, on fewer systems than a tag claims, on a push or a pull request, or publishes a tag.
@@ -72,7 +73,8 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 		{"takes the sha as a required input", `(?m)^      sha:\n(?:        .*\n)*?        required: true\n`},
 		{"takes the tag as a required input", `(?m)^      version:\n(?:        .*\n)*?        required: true\n`},
 		{"is one run of a sha at a time", `(?m)^concurrency:\n  group: release-tier-\$\{\{ inputs\.sha \}\}\n  cancel-in-progress: false\n`},
-		{"runs on Linux, Windows and macOS", `(?m)^        os: \[ubuntu-latest, windows-latest, macos-latest\]\n`},
+		{"runs on Linux and Windows on amd64 and arm64, and on macOS", `(?m)^        os: \[ubuntu-latest, windows-latest, ubuntu-24\.04-arm, windows-11-arm, macos-latest\]\n`},
+		{"runs every job to its end whatever another job does", `(?m)^      fail-fast: false\n`},
 		{"checks out the sha asked for", `ref: \$\{\{ inputs\.sha \}\}`},
 		{"checks the checkout is that sha", `"\$head" != "\$SHA"`},
 		{"runs the release tier through go-task", `task release VERSION="\$VERSION"`},
@@ -191,5 +193,31 @@ func TestEveryWindowsJobMakesTheSecondAccountAndDeletesIt(t *testing.T) {
 	}
 	if windows != len(testStep) {
 		t.Errorf("%d workflows run a job on Windows, and want the %d this test knows", windows, len(testStep))
+	}
+}
+
+// TestTheTestWorkflowRunsOnEveryRunnerTheREADMECallsTested holds test.yml's matrix: a pull request
+// runs on Linux and Windows on amd64 and arm64, and a push to main, a v tag and a run by hand on
+// those and on macOS, every job to its end whatever another job does.
+//
+// What it costs when this fails: the README calls a system tested that no job tests, or one red job
+// cancels the others and hides what they would have shown.
+func TestTheTestWorkflowRunsOnEveryRunnerTheREADMECallsTested(t *testing.T) {
+	t.Parallel()
+	text := workflowText(t, "test.yml")
+	matrix := regexp.MustCompile(`(?m)^        os: \$\{\{ github\.event_name == 'pull_request' && fromJSON\('(\[[^\]]*\])'\) \|\| fromJSON\('(\[[^\]]*\])'\) \}\}\n`).FindStringSubmatch(text)
+	if matrix == nil {
+		t.Fatal("test.yml: no os matrix of a pull request's runners and every other run's")
+	}
+	for _, m := range []struct{ when, got, want string }{
+		{"a pull request", matrix[1], `["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]`},
+		{"a push, a tag or a run by hand", matrix[2], `["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm", "macos-latest"]`},
+	} {
+		if m.got != m.want {
+			t.Errorf("test.yml: %s runs on %s, and wants %s", m.when, m.got, m.want)
+		}
+	}
+	if !regexp.MustCompile(`(?m)^      fail-fast: false\n`).MatchString(text) {
+		t.Error("test.yml: its matrix is not fail-fast: false")
 	}
 }

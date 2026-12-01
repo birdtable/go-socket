@@ -130,14 +130,28 @@ rest.
 
 ## Systems
 
-go-socket builds on Linux, macOS, Windows and the BSDs. Each release's tests run on Linux, macOS
-and Windows.
+go-socket builds on Linux, macOS, Windows and the BSDs. The table says what its CI proves on
+each: "tested" where every test runs on the GitHub hosted runner it names, "built and vetted,
+not tested" where the module builds and passes `go vet` but no test runs, and "linted, not
+built or tested" where golangci-lint alone reads the module for that system, its type check
+and its `go vet` checks, and nothing builds it.
+
+| System | Architecture | On CI |
+|---|---|---|
+| Linux | amd64 | tested, on `ubuntu-latest` |
+| Windows | amd64 | tested, on `windows-latest` |
+| macOS | arm64 | tested, on `macos-latest` (a push to main, a tag and a run by hand) |
+| Linux | arm64 | built and vetted, not tested |
+| Windows | arm64 | built and vetted, not tested |
+| macOS | amd64 | built and vetted, not tested |
+| FreeBSD | amd64, arm64 | built and vetted, not tested |
+| NetBSD, OpenBSD, DragonFly BSD | amd64 | linted, not built or tested |
 
 - **Linux and macOS** have everything: activated sockets, Unix sockets of your own, and the peer's
   user from the kernel. Linux also gives the peer's process ID.
 - **Windows** listens on named pipes instead of Unix sockets, and names the peer by its account
   SID. `caller.TailscaledUID` is unsupported there.
-- **FreeBSD** builds and reads the peer's user, but its tests don't run on each release.
+- **FreeBSD** builds and reads the peer's user.
 - **The other BSDs** build, but can't say who the peer is, so `peer.Listener` refuses every
   connection there.
 

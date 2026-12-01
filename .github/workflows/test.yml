@@ -1,6 +1,6 @@
 # Runs go vet, go test, lint, the API check and the vulnerability check on GitHub's hosted runners:
-# on Linux and Windows for every pull request, and on Linux, Windows and macOS for every push to main,
-# every v tag and by hand. A newer run of one ref cancels the one still going. It holds no secret,
+# on Linux and Windows, each on amd64 and arm64, for every pull request, and on those and macOS for
+# every push to main, every v tag and by hand. A newer run of one ref cancels the one still going. It holds no secret,
 # and its token reads the repository's contents alone. Every module is fetched through the public Go
 # module proxy alone, as a program that imports go-socket fetches them, and nothing is kept in the
 # Actions cache; govulncheck reads the Go vulnerability database as well. go-socket is one module, at
@@ -29,10 +29,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS on a push to main, a v tag and a run by hand alone: a pull request runs Linux and
-        # Windows. A macOS job the hosted pool never gives a runner ends cancelled with no step run;
-        # it wants a rerun, not a debug.
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+        # Linux and Windows on amd64 (ubuntu-latest, windows-latest) and arm64 (ubuntu-24.04-arm,
+        # windows-11-arm) for every run; macOS, on arm64, on a push to main, a v tag and a run by
+        # hand alone. A macOS job the hosted pool never gives a runner ends cancelled with no step
+        # run; it wants a rerun, not a debug.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]') || fromJSON('["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -85,11 +86,13 @@ jobs:
           "made the second account $name"
       - name: go test
         # The race detector needs cgo, and so a C compiler. Linux and macOS always race; Windows races
-        # when go finds one, and runs without -race otherwise, which the counts step says.
+        # on amd64 when go finds one, and runs without -race otherwise, which the counts step says:
+        # Go has no race detector for windows/arm64.
         run: |
-          race=-race
-          if [ "$RUNNER_OS" = Windows ] && [ "$(go env CGO_ENABLED)" != 1 ]; then race=; fi
-          echo "${race:-none}" > "$RUNNER_TEMP/race"
+          race=-race; why=
+          if [ "$RUNNER_OS" = Windows ] && [ "$(go env GOARCH)" != amd64 ]; then race=; why="go has no race detector for windows/$(go env GOARCH)"
+          elif [ "$RUNNER_OS" = Windows ] && [ "$(go env CGO_ENABLED)" != 1 ]; then race=; why="go finds no C compiler for cgo here"; fi
+          echo "${why:-with -race}" > "$RUNNER_TEMP/race"
           go test -json $race -shuffle=on -count=1 ./... > "$RUNNER_TEMP/test.json"
       # Deletes the second account on every path, a failed or cancelled run's too, and blanks its
       # password for the steps after this.
@@ -115,8 +118,8 @@ jobs:
           if [ ! -s "$j" ]; then echo "go test wrote no results"; exit 1; fi
           count() { jq -s --arg a "$1" '[.[] | select(.Test != null and .Action == $a)] | length' "$j" | tr -d '\r'; }
           passed=$(count pass); failed=$(count fail); skipped=$(count skip)
-          if [ "$(cat "$RUNNER_TEMP/race")" = none ]; then race="without -race: go finds no C compiler for cgo here"; else race="with -race"; fi
-          line="$RUNNER_OS: $passed passed, $failed failed, $skipped skipped, $race, -shuffle=on -count=1"
+          race=$(cat "$RUNNER_TEMP/race"); if [ "$race" != "with -race" ]; then race="without -race: $race"; fi
+          line="$RUNNER_OS $(go env GOARCH | tr -d '\r'): $passed passed, $failed failed, $skipped skipped, $race, -shuffle=on -count=1"
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
           jq -j 'select(.Action == "build-output") | .Output' "$j"
