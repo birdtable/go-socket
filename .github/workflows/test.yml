@@ -106,16 +106,14 @@ jobs:
           echo "${why:-with -race}" > "$RUNNER_TEMP/race"
           # Untimed, the cold build first: each package's test binary, built as the run below
           # builds it and run by nobody, so the time below is the tests', as a tier on a warm
-          # machine spends it. Then the tools the tests start, built as they start them, as the
-          # Taskfile's warm builds them: hatch and go-task through go tool -n, which caches each
-          # build, and taskBin's go install of go-task, whose link Go caches apart. Without them
-          # the run below holds their cold builds, and every test that starts one waits on them.
-          # On Windows, last, Windows PowerShell once, loading the .NET types listen's pipe
-          # tests read a pipe back with: its first start on a fresh runner held each of those
-          # tests up to the same second, 50 s on windows-latest and 90 s on windows-11-arm.
+          # machine spends it. Then what the Taskfile's warm builds for the tests that build in
+          # their turn: hatch and go-task through go tool -n, which caches each build; taskBin's
+          # go install of go-task, whose link Go caches apart; and the module for linux and for
+          # each port SYSTEMS leaves out, through the gate's ports step, the builds
+          # TestLintReadsEverySystemTheModuleBuildsFor makes. Without them the run below holds
+          # their cold builds, and every test beside one waits on its cores.
           # A build that fails here fails go test below, which names it.
-          ps='[void][System.IO.Pipes.NamedPipeClientStream]'
-          ps="$ps; [Security.Principal.WindowsIdentity]::GetCurrent().User.Value"
+          systems=$(awk '/^  SYSTEMS: / { sub(/^  SYSTEMS: /, ""); print; exit }' Taskfile.yml)
           warm="an untimed build"
           if ! {
             go test $race -c -o "$RUNNER_TEMP/warm/" ./... &&
@@ -123,16 +121,21 @@ jobs:
               go tool -modfile=tools/task.mod -n task &&
               GOBIN="$RUNNER_TEMP/warm-bin" go install -modfile=tools/task.mod \
                 github.com/go-task/task/v3/cmd/task &&
-              { [ "$RUNNER_OS" != Windows ] ||
-                powershell.exe -NoProfile -NonInteractive -Command "$ps"; }
+              CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go list -export -deps ./... > /dev/null &&
+              go run ./internal/cmd/gate ports $systems
           } > "$RUNNER_TEMP/warm.log" 2>&1; then
             echo "the untimed build failed; go test below names why"
             warm="a failed untimed build, so its time holds a cold build"
           fi
           echo "$warm" > "$RUNNER_TEMP/warm.said"
+          # The tests the test tier leaves to release, as the Taskfile's test task skips them:
+          # release-tier.yml runs them on every system a tag claims, and this run is the tier's,
+          # held to its line. TestCISkipsWhatTheTestTierLeavesToRelease holds the two to one.
+          skip='^TestTheVersionCheckRefusesAnythingButOneTag$'
           rc=0
           start=$SECONDS
-          go test -json $race -shuffle=on -count=1 ./... > "$RUNNER_TEMP/test.json" || rc=$?
+          go test -json $race -shuffle=on -count=1 ./... -skip "$skip" > "$RUNNER_TEMP/test.json" \
+            || rc=$?
           echo "$((SECONDS - start))" > "$RUNNER_TEMP/test.seconds"
           echo "$rc" > "$RUNNER_TEMP/test.code"
           exit "$rc"

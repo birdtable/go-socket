@@ -217,3 +217,24 @@ func TestTheTestWorkflowRunsOnEveryRunnerTheREADMECallsTested(t *testing.T) {
 		t.Error("test.yml: its matrix is not fail-fast: false")
 	}
 }
+
+// TestCISkipsWhatTheTestTierLeavesToRelease holds test.yml's go test to the test tier's own
+// -skip, testTierSkip: one skip= line in the workflow, the tier's names and no other, and the
+// one go test run that takes it. Those tests run in release, which release-tier.yml runs on
+// every system a tag claims, so CI's run of a pull request is the test tier's, held to its line.
+//
+// What it costs when this fails: CI runs a test the tier leaves to release, and a pull request's
+// run holds a release test's time against the test tier's line; or CI skips a test the tier
+// runs, and no pull request's run proves it.
+func TestCISkipsWhatTheTestTierLeavesToRelease(t *testing.T) {
+	t.Parallel()
+	text := workflowText(t, "test.yml")
+	skips := regexp.MustCompile(`(?m)^ +skip='([^']*)'$`).FindAllStringSubmatch(text, -1)
+	if len(skips) != 1 || skips[0][1] != testTierSkip() {
+		t.Errorf("test.yml's skip= lines are %q, and want one, skip='%s', the test tier's", skips, testTierSkip())
+	}
+	const run = `go test -json $race -shuffle=on -count=1 ./... -skip "$skip" `
+	if n := strings.Count(text, "go test -json"); n != 1 || !strings.Contains(text, run) {
+		t.Errorf("test.yml has %d go test -json runs, and wants one, %q", n, run)
+	}
+}

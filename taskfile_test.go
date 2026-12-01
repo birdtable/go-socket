@@ -585,7 +585,7 @@ func TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne(t *testing.T) {
 	type run struct{ flags, skip, race string }
 	alone := funcName(TestTheVersionCheckRefusesAnythingButOneTag)
 	wants := map[string]run{
-		"test":         {"", "^(" + alone + "|" + funcName(TestWarmBuildsAndRunsNothing) + ")$", "atexit_sleep_ms=0"},
+		"test":         {"", testTierSkip(), "atexit_sleep_ms=0"},
 		"test-release": {"-count=1 -shuffle=on", "^" + alone + "$", ""},
 	}
 	// Each command line ends in the caller's two variables, which its environment repeats.
@@ -727,6 +727,13 @@ func TestWarmBuildsAndRunsNothing(t *testing.T) {
 			t.Errorf("warm runs %q %d times, want %d:\n%s", g, runs[g], want, out)
 		}
 	}
+}
+
+// testTierSkip is the -skip of test's own tier: the tests it leaves to release, each by its
+// function's own name. test.yml's go test skips the same, as
+// TestCISkipsWhatTheTestTierLeavesToRelease holds.
+func testTierSkip() string {
+	return "^(" + funcName(TestTheVersionCheckRefusesAnythingButOneTag) + "|" + funcName(TestWarmBuildsAndRunsNothing) + ")$"
 }
 
 // funcName is the name of f, a test function of this package, read from the function itself, so a
