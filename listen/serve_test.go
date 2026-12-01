@@ -54,34 +54,53 @@ func ask(t *testing.T, url string) string {
 // The server answers while asked, stays while a request is still being
 // answered, and is gone once idle has passed after the last.
 //
+// The test holds the server between its two requests by what it does, not by
+// the clock: a Hold keeps it from the start until the slow request is inside
+// its handler, so from then on only that request keeps it, however late a
+// loaded runner sends it.
+//
 // What it costs when this fails: the program stays resident between visits,
 // or quits under a slow request and the page loses half its data.
 func TestTheServerIsGoneAfterTheLastRequest(t *testing.T) {
 	t.Parallel()
 	l := tcp(t)
+	in := make(chan struct{})
 	slow := make(chan struct{})
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/slow" {
+			close(in)
 			<-slow
 		}
 		_, _ = io.WriteString(w, "ok")
 	})
+	// A short linger, so a server that leaves under the slow request has left
+	// before the window below ends, and says so.
+	idle := NewIdle(200*time.Millisecond, 100*time.Millisecond)
+	release := idle.Hold()
 	done := make(chan error, 1)
-	start := time.Now()
 	go func() {
-		done <- Serve(context.Background(), []*Listener{l}, Same(h), spanned(Options{Idle: NewIdle(200*time.Millisecond, time.Second)}))
+		done <- Serve(context.Background(), []*Listener{l}, Same(h), spanned(Options{Idle: idle}))
 	}()
 	url := "http://" + l.Addr().String()
 	if got := ask(t, url+"/"); got != "ok" {
 		t.Fatalf("asked: %q", got)
 	}
-	got := make(chan string)
+	got := make(chan string, 1)
 	go func() { got <- ask(t, url+"/slow") }()
+	select {
+	case <-in:
+	case err := <-done:
+		t.Fatalf("stopped while held, before the slow request: %v", err)
+	case s := <-got:
+		t.Fatalf("the slow request got %q before its handler ran", s)
+	}
+	release()
 	select {
 	case err := <-done:
 		t.Fatalf("stopped with a request in flight: %v", err)
 	case <-time.After(600 * time.Millisecond):
 	}
+	last := time.Now()
 	close(slow)
 	if s := <-got; s != "ok" {
 		t.Errorf("the slow request got %q", s)
@@ -91,10 +110,10 @@ func TestTheServerIsGoneAfterTheLastRequest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stopped with %v", err)
 		}
-		if took := time.Since(start); took < 800*time.Millisecond {
-			t.Errorf("stopped %v after starting, before idle had passed after the last request", took)
+		if took := time.Since(last); took < 200*time.Millisecond {
+			t.Errorf("stopped %v after the last request ended, before idle had passed", took)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("still serving long after the last request")
 	}
 }
