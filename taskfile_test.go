@@ -316,12 +316,12 @@ func TestTheVersionCheckRefusesAnythingButOneTag(t *testing.T) {
 // for the reason the row has, and the run's own output names what made it red, by
 // internal/cmd/testred: the failed test and its message, or that the stream names none. Where
 // the run goes through internal/cmd/testexec, in release and on
-// Windows, it keeps an exits file too (keptExits); elsewhere pre-push runs without testexec, which
+// Windows, it keeps an exits file too (keptExits); elsewhere test runs without testexec, which
 // would cost it go test's cache, and keeps the json and the stderr alone. The pass leaves build/
 // with no file, the built testexec included.
 //
 // What it costs when this fails: a tier passes on a skipped test, or on none, as go test does;
-// or a pre-push that fails in its test member leaves nothing to say why, as two of ten Windows
+// or a run of test that fails leaves nothing to say why, as two of ten Windows
 // tiers did, or a red release-tier job names no test, as go-socket's run 46583124322 did on
 // windows-11-arm and macos-latest; or a pass leaves a file a run a day.
 func TestATestMemberIsJudgedByHatchTests(t *testing.T) {
@@ -336,9 +336,9 @@ func TestATestMemberIsJudgedByHatchTests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := map[string]string{"pre-push": string(taskfile), "release": testAsRelease(t, string(taskfile))}
-	for _, tier := range []string{"pre-push", "release"} {
-		through := tier == "release" || prePushThroughTestexec
+	files := map[string]string{"test": string(taskfile), "release": testAsRelease(t, string(taskfile))}
+	for _, tier := range []string{"test", "release"} {
+		through := tier == "release" || testThroughTestexec
 		for _, c := range []struct {
 			name, file string
 			// verdict is the end of hatch's last line on a red run, empty on a pass.
@@ -458,15 +458,15 @@ func keptExits(t *testing.T, path string, failed bool) {
 	}
 }
 
-// TestTheReleaseTestIsSkippedInPrePushAndRunInRelease holds the one test pre-push leaves to
+// TestTheReleaseTestIsSkippedByTestAndRunInRelease holds the one test test leaves to
 // release, to its function's own name, read from the function itself:
 // release-tests runs it by that name alone, and release's members include release-tests while
-// pre-push's do not. The race tests' one script is the only one with a -skip, and
-// TestPrePushTakesTestsFromTheCacheAndReleaseRunsEveryOne holds what each tier skips.
+// pre-push's, the leak tier's, do not. The race tests' one script is the only one with a -skip,
+// and TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne holds what each tier skips.
 //
 // What it costs when this fails: the test is renamed and runs in neither tier, or a -skip
 // wider than its name leaves other tests to no tier.
-func TestTheReleaseTestIsSkippedInPrePushAndRunInRelease(t *testing.T) {
+func TestTheReleaseTestIsSkippedByTestAndRunInRelease(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("Taskfile.yml")
 	if err != nil {
@@ -554,31 +554,32 @@ func TestTheRaceTestsRaceWhereGoHasARaceDetector(t *testing.T) {
 }
 
 // exportsRace is the line of each tier's test run that adds its race to GORACE, and the only line
-// of the two tiers that names GORACE: TestPrePushTakesTestsFromTheCacheAndReleaseRunsEveryOne wants
-// it right after the line that sets race, as go-task's dry run prints them.
+// of the two tiers that names GORACE:
+// TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne wants it right after the line that
+// sets race, as go-task's dry run prints them.
 const exportsRace = `if [ -n "$race" ]; then GORACE="${GORACE:+$GORACE }$race"; export GORACE; fi`
 
-// TestPrePushTakesTestsFromTheCacheAndReleaseRunsEveryOne holds the flags and the skip each tier's
-// race tests run with, from go-task's dry run of the two tiers, which runs
-// nothing. pre-push's test has neither -count=1 nor -shuffle, either of which stops Go caching a
+// TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne holds the flags and the skip each
+// tier's race tests run with, from go-task's dry run of the two tiers, which runs
+// nothing. test's own run has neither -count=1 nor -shuffle, either of which stops Go caching a
 // package's pass, and skips release-tests' one and the one test over 1 s that guards no fail-open,
 // each by its function's own name. release's test-release has -count=1 and -shuffle=on and skips
-// release-tests' one alone. pre-push's test adds atexit_sleep_ms=0 to GORACE, and release's
+// release-tests' one alone. test's own run adds atexit_sleep_ms=0 to GORACE, and release's
 // test-release adds nothing, so it keeps the race detector's pause at exit. The
 // line right after race's in each is exportsRace, and no other line of the two tiers names GORACE,
 // nor any line of Taskfile.yml outside its comments, an env: among them, which a dry run does not
 // print, so race's value is what reaches the race detector.
-// release's members hold test-release and not test, and pre-push's test. Each of two runs gives
-// one tier's TIER and TASK, both in its environment and on its command line, where go-task
-// takes a variable over its special ones, and each tier's must stay its own.
+// release's members hold test-release and not test, and pre-push, the leak tier, holds neither.
+// Each of two runs gives one tier's TIER and TASK, both in its environment and on its command
+// line, where go-task takes a variable over its special ones, and each tier's must stay its own.
 //
-// What it costs when this fails: release skips a test pre-push skips, or runs a cached pass in
+// What it costs when this fails: release skips a test test skips, or runs a cached pass in
 // place of a run, so no tier runs it again before a tag; release drops the pause at exit, and a
 // race in a goroutine still running as a binary ends is red in no tier; a skipped test is
-// renamed and its old name skips nothing; pre-push reruns every package and is past its budget
-// again; or a caller's variable, `task release VERSION=... TIER=pre-push`, gives release
-// pre-push's run.
-func TestPrePushTakesTestsFromTheCacheAndReleaseRunsEveryOne(t *testing.T) {
+// renamed and its old name skips nothing; test reruns every package where Go's cache would
+// have served it; or a caller's variable, `task release VERSION=... TIER=test`, gives release
+// test's run.
+func TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne(t *testing.T) {
 	t.Parallel()
 	type run struct{ flags, skip, race string }
 	alone := funcName(TestTheVersionCheckRefusesAnythingButOneTag)
@@ -588,8 +589,8 @@ func TestPrePushTakesTestsFromTheCacheAndReleaseRunsEveryOne(t *testing.T) {
 	}
 	// Each command line ends in the caller's two variables, which its environment repeats.
 	for name, dry := range map[string]func(context.Context) *exec.Cmd{
-		"pre-push's": func(ctx context.Context) *exec.Cmd {
-			return toolTask(ctx, "--dry", "test", "release", "VERSION=v0.1.1", "TIER=pre-push", "TASK=test")
+		"test's": func(ctx context.Context) *exec.Cmd {
+			return toolTask(ctx, "--dry", "test", "release", "VERSION=v0.1.1", "TIER=test", "TASK=test")
 		},
 		"release's": func(ctx context.Context) *exec.Cmd {
 			return toolTask(ctx, "--dry", "test", "release", "VERSION=v0.1.1", "TIER=release", "TASK=test-release")
@@ -738,13 +739,13 @@ func funcName(f func(*testing.T)) string {
 // test-release is internal, so no caller runs it alone, and this runs its script.
 func testAsRelease(t *testing.T, file string) string {
 	t.Helper()
-	const prePush, release, at = "\n    vars:\n      TIER: pre-push\n", "\n    vars:\n      TIER: release\n", "\n  test:\n"
+	const own, release, at = "\n      TIER: test\n", "\n      TIER: release\n", "\n  test:\n"
 	test := taskBlock(t, file, "test")
-	if strings.Count(test, prePush) != 1 {
-		t.Fatalf("test's TIER is not pre-push alone:\n%s", test)
+	if strings.Count(test, own) != 1 {
+		t.Fatalf("test's TIER is not test alone:\n%s", test)
 	}
 	head, _, _ := strings.Cut(file, at)
-	return head + at + strings.Replace(test, prePush, release, 1) + file[len(head)+len(at)+len(test):]
+	return head + at + strings.Replace(test, own, release, 1) + file[len(head)+len(at)+len(test):]
 }
 
 // taskBlock is the task name's lines in file, Taskfile.yml's text: from "  <name>:" to the
@@ -1017,7 +1018,7 @@ type budgetRig struct {
 func newBudgetRig(t *testing.T) budgetRig {
 	t.Helper()
 	wrapper, here, elsewhere, goLine := budgetWrapper(t)
-	warmPushTools(t)
+	warmBudgetTools(t)
 	return budgetRig{wrapper, here, elsewhere, goLine, taskBin(t)}
 }
 
@@ -1063,31 +1064,31 @@ func (r budgetRig) run(t *testing.T, dir string, args []string, env ...string) (
 	return cmd.CombinedOutput()
 }
 
-// pushTools is hatch and go-task built once as the budget runs them, go tool's build of
-// each, which Go caches apart from taskBin's go install. A run of pre-push whose budget builds
+// budgetTools is hatch and go-task built once as the budget runs them, go tool's build of
+// each, which Go caches apart from taskBin's go install. A tier run whose budget builds
 // go-task counts that build in its CPU time, and on a cold build cache, with tests building it at
 // once, runs past a hang guard of 10 s.
-var pushTools struct { //nolint:gochecknoglobals // the test binary builds pre-push's tools once, for every test that runs pre-push
+var budgetTools struct { //nolint:gochecknoglobals // built once, for every test that runs budget
 	once sync.Once
 	err  error
 }
 
-// warmPushTools builds pushTools once, in the test's own environment, as the runs of pre-push
+// warmBudgetTools builds budgetTools once, in the test's own environment, as the runs of budget
 // have it, and fails the test where a build fails.
-func warmPushTools(t *testing.T) {
+func warmBudgetTools(t *testing.T) {
 	t.Helper()
-	pushTools.once.Do(func() {
+	budgetTools.once.Do(func() {
 		for _, tool := range []string{"hatch", "task"} {
 			cmd := exec.CommandContext(t.Context(), "go", "tool", "-modfile=tools/"+tool+".mod", "-n", tool) //nolint:gosec // G204: go tool and a name spelled out here; no shell reads them
 			isolate(cmd)
 			if out, err := cmd.CombinedOutput(); err != nil {
-				pushTools.err = fmt.Errorf("go tool -modfile=tools/%s.mod -n %s: %w: %s", tool, tool, err, out)
+				budgetTools.err = fmt.Errorf("go tool -modfile=tools/%s.mod -n %s: %w: %s", tool, tool, err, out)
 				return
 			}
 		}
 	})
-	if pushTools.err != nil {
-		t.Fatal(pushTools.err)
+	if budgetTools.err != nil {
+		t.Fatal(budgetTools.err)
 	}
 }
 
@@ -1277,7 +1278,7 @@ func goTask(t *testing.T, bin string, args ...string) *exec.Cmd {
 // toolTask is goTask for a test that runs go-task once and so takes it from go tool rather than
 // taskBin's build: go tool -modfile=tools/task.mod task, with --color=false and args, under ctx.
 // The release run by hand on v0.5.0 had TestEachTierEndsInItsBudget and
-// TestPrePushTakesTestsFromTheCacheAndReleaseRunsEveryOne read no line under CI's color.
+// TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne read no line under CI's color.
 func toolTask(ctx context.Context, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, "go", append([]string{"tool", "-modfile=tools/task.mod", "task", "--color=false"}, args...)...) //nolint:gosec // G204: the module's own go-task, from tools/task.mod, with the test's own arguments
 }

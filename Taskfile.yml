@@ -80,7 +80,7 @@ tasks:
     cmds:
       - git config core.hooksPath hooks
 
-  # Each tier reads the second it starts, and pre-commit and pre-push the 1-minute load
+  # Each timed tier reads the second it starts, and pre-commit the 1-minute load
   # before it, in vars of its own, and hands them to budget, its last step; release, which
   # no load forgives, reads none and passes an empty one.
   pre-commit:
@@ -100,16 +100,18 @@ tasks:
   # pre-push is the leak tier alone: hatch leak, which reads what the push adds. It tests nothing
   # and has no budget row. The race tests, lint, api, vuln and the rest run in CI on the pull
   # request (.github/workflows/test.yml): the tests on Linux, macOS and Windows, which are what a
-  # pull request lands on, and the rest on Linux, by GOOS for each system. The hook (hooks/pre-push) runs this task under hatch hook, which gives it
-  # HATCH_HOOK_REFS, the refs pushed; GRAGAS_NAMES_FILE, the private-names list, is kept for it by
-  # the hook line, and a push with it unset is refused by hatch leak.
+  # pull request lands on, and the rest on Linux, by GOOS for each system. The hook
+  # (hooks/pre-push) runs this task under hatch hook, which gives it HATCH_HOOK_REFS, the refs
+  # pushed; GRAGAS_NAMES_FILE, the private-names list, is kept for it by the hook line, and a
+  # push with it unset is refused by hatch leak. hatch leak builds and vets nothing: CI's checks
+  # job does, by GOOS for each system.
   pre-push:
     desc: The tier the pre-push hook runs, hatch's leak tier alone; the rest runs in CI.
     cmds:
       - task: leak
 
   leak:
-    desc: Nothing leaks in what a push adds - the hooks diff, public-text, the private names, credentials, and go build and go vet of the changed packages.
+    desc: Nothing leaks in what a push adds - the hooks diff, public-text, the private names and credentials. It builds and vets nothing; CI does.
     cmds:
       - cmd: '{{.HATCH}} leak --names-list-env GRAGAS_NAMES_FILE'
         timeout: 10m
@@ -290,7 +292,7 @@ tasks:
     desc: "The second consumer's tests, on this system: a program on values unlike ours, through every exported package."
     cmds:
       # It listens and dials, as test does, so it never skips. No -race: the
-      # tier is the quick one, and test runs these with -race in pre-push.
+      # tier is the quick one, and test and CI run these with -race.
       - cmd: CGO_ENABLED=0 go test -count=1 -timeout=50s ./internal/second/
         timeout: 1m
 
@@ -322,12 +324,13 @@ tasks:
 
   test:
     desc: "The race tests, on this system, through Go's test cache: a package whose inputs did not change is not run again, judged by hatch tests. Not the one release runs alone (release-tests), nor the ones over 1 s that guard no fail-open, which release's test-release runs. On Windows, and in test-release, each test binary starts through internal/cmd/testexec, which go test caches nothing behind."
-    # TIER picks the script's flags and skip. It is the task's own var, which
-    # go-task takes over a variable of the caller's environment and over one on
-    # the command line alike; {{.TASK}} is not, as `task release TASK=test`
-    # sets it. The script refuses any TIER but the two.
+    # TIER picks the script's flags and skip: test for test's own run, release for
+    # test-release's. It is the task's own var, which go-task takes over a variable
+    # of the caller's environment and over one on the command line alike; {{.TASK}}
+    # is not, as `task release TASK=test` sets it. The script refuses any TIER but
+    # the two.
     vars:
-      TIER: pre-push
+      TIER: test
       # RACE is -race where Go has a race detector for the system go builds for, and empty
       # where it has none (windows/arm64, say), which the run then says: go list -race says
       # which. Any other failure of go list stops the task with what it said, so a broken
@@ -337,12 +340,12 @@ tasks:
           if out="$(CGO_ENABLED=1 go list -race -f ok runtime 2>&1)"; then echo -race; exit 0; fi
           case "$out" in *"-race is not supported on "*) ;; *) echo "$out" >&2; exit 1;; esac
     cmds:
-      # pre-push's run and release's are one script, test-release's an alias of
+      # test's own run and release's are one script, test-release's an alias of
       # this one, so the two are judged alike and keep what a failure leaves alike.
       # The flags and the skip are the tier's, from TIER above. test has neither
       # -count=1 nor -shuffle, either of which stops Go caching a package's pass;
       # test-release has both, so release runs every test again, in
-      # shuffled order, as pre-push did before. A package taken from the cache
+      # shuffled order, as CI's go test does. A package taken from the cache
       # replays its tests' events in go test -json, so hatch counts them as run.
       #
       # Both skip the test over 2 s that checks release's own input, which runs in
@@ -350,19 +353,19 @@ tasks:
       # over 1 s that guard no fail-open: TestWarmBuildsAndRunsNothing.
       # A second was once skipped too, the failed member's kept output, which is now
       # TestATestMemberIsJudgedByHatchTests: it holds that a skip or a run with no
-      # test is red, a fail-open guard, so pre-push runs it. The skip is named here,
+      # test is red, a fail-open guard, so test runs it. The skip is named here,
       # not made by -short in the test, as a t.Skip would want a row of its own in
       # .golangci.yml's skip list, which only shrinks. A test
       # the skip pattern names is not run, so it is no skip to hatch's any-skipped.
       # Each name is held to its function's own by
-      # TestPrePushTakesTestsFromTheCacheAndReleaseRunsEveryOne, and release-tests'
-      # by TestTheReleaseTestIsSkippedInPrePushAndRunInRelease.
+      # TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne, and release-tests'
+      # by TestTheReleaseTestIsSkippedByTestAndRunInRelease.
       #
       # go test's own -timeout is under hatch's, and hatch's under the member's, so a
       # test that hangs is reported by go test, with every goroutine's stack, before
       # hatch or task kills the run. hatch tests runs go test -json and is red on a
       # failed test, a skipped one, named in its line, or a run with no test.
-      # Each tier's limits are its own: pre-push's go test 9m, hatch 9m30s and the task
+      # Each run's limits are its own: test's go test 9m, hatch 9m30s and the task
       # test's 10m; release's 18m, 18m30s and test-release's 20m, as release runs every
       # test again with -race and no cache, and a cold hosted macOS runner was still
       # building the module for each system in the tests that run hatch at 9m30s, with
@@ -385,14 +388,14 @@ tasks:
       # the json, so a binary ended from outside is told from one that failed even when hatch
       # and its json are cut off. hatch passes go test its own arguments after -race, -exec
       # among them, and its environment. It runs in test-release, and in test on Windows, where
-      # two of ten pre-push tiers failed with no test line. go test's -exec costs the cache:
+      # two of ten runs of test failed with no test line. go test's -exec costs the cache:
       # with it, go test passes the binary no -test.testlogfile and caches no pass (cmd/go's
       # test.go), so test on any other system runs without it, and keeps Go's test cache.
       #
       # race is the race detector's option the tier adds to GORACE, after the caller's own.
       # A race test binary that exits 0 waits atexit_sleep_ms first, a second unless set, so a
       # goroutine still running may report a race. That second is on every package's time, and
-      # listen's package is the member's longest path. pre-push takes it out,
+      # listen's package is the member's longest path. test takes it out,
       # as the root package's hatch rows do; listen's TestMain ends in testkit.NoLeaks, which waits
       # until every goroutine is blocked before the binary exits. release keeps it: its
       # test-release runs every test again with the pause, so a race only the pause shows is
@@ -406,7 +409,7 @@ tasks:
       # with them left out. TestTheSecondAccountTestsAreLeftOutOffCIAlone holds both, and the
       # names to the file's own.
       - cmd: &test-run |
-          {{if eq .TIER "release"}}flags='-count=1 -shuffle=on'; skip='^TestTheVersionCheckRefusesAnythingButOneTag$'; race=''{{else if eq .TIER "pre-push"}}flags=''; skip='^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing)$'; race='atexit_sleep_ms=0'{{else}}echo "test: TIER is '{{.TIER}}', and wants pre-push or release" >&2; exit 1{{end}}
+          {{if eq .TIER "release"}}flags='-count=1 -shuffle=on'; skip='^TestTheVersionCheckRefusesAnythingButOneTag$'; race=''{{else if eq .TIER "test"}}flags=''; skip='^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing)$'; race='atexit_sleep_ms=0'{{else}}echo "test: TIER is '{{.TIER}}', and wants test or release" >&2; exit 1{{end}}
           if [ -n "$race" ]; then GORACE="${GORACE:+$GORACE }$race"; export GORACE; fi
           {{if not .RACE}}echo "test: without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says"{{end}}
           {{if eq OS "windows"}}if [ -z "${TESTENV_OTHER_ACCOUNT:-}" ]; then other='TestASecondAccountThePipeDoesNotListIsRefusedAtTheDial|TestPeerOfAPipeIsASecondAccountsSIDBeforeAByteIsRead|TestPeerOfTheDiallingSideIsASecondAccountThatOwnsThePipe'; if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "test: TESTENV_OTHER_ACCOUNT is unset under GitHub Actions, where every Windows job makes the second account that peer's tests of one run as; none is left out there" >&2; exit 1; fi; echo "test: no second account here (TESTENV_OTHER_ACCOUNT is unset), so peer's tests that run as one are left out by name: $other"; skip="$skip|^($other)\$"; fi{{end}}
@@ -453,7 +456,7 @@ tasks:
 
   release-tests:
     internal: true
-    desc: The race test that pre-push leaves to release, alone, judged by hatch tests, with -race where Go has a race detector, as test's RACE says.
+    desc: The race test that test leaves to release, alone, judged by hatch tests, with -race where Go has a race detector, as test's RACE says.
     vars:
       RACE: *race
     cmds:
@@ -674,19 +677,20 @@ tasks:
       - cmd: '{{.GITLEAKS}} git . --config .gitleaks.toml --redact --no-banner'
         timeout: 10m
 
-  # vuln and licenses read the module graph, which a push changes only through
-  # go.mod or go.sum, so pre-push runs them only when either changed since their
-  # last pass here; release removes every stamp, so it runs both,
-  # and vuln there reads the database as it is that day. verify is release's
-  # alone.
+  # vuln and licenses read the module graph, which a change reaches only through
+  # go.mod or go.sum, so a run of either here skips while its sources are as they
+  # were at its last pass.
+  # CI's checks job runs both with --force on every pull request, and release
+  # removes every stamp, so it runs both, and vuln there reads the database as it
+  # is that day. verify is release's alone.
   #
-  # A .go change can still change what each finds, and pre-push leaves that to
-  # release: govulncheck, in source mode, fails on a vulnerable symbol the code
-  # reaches, so a new call into a vulnerable function of a module go.mod already
-  # requires; go-licenses checks the modules the library links, so a new import
-  # of a required module only its tests linked before. Neither fails open before
-  # a tag, as release runs both, and a .go source here would give back what
-  # (b) saves.
+  # A .go change can still change what each finds, and a skipped run here leaves
+  # that to CI and release: govulncheck, in source mode, fails on a vulnerable
+  # symbol the code reaches, so a new call into a vulnerable function of a module
+  # go.mod already requires; go-licenses checks the modules the library links, so
+  # a new import of a required module only its tests linked before. Neither fails
+  # open before a pull request lands, as CI runs both, and a .go source here would
+  # rerun both at every edit.
   #
   # Each reads the packages built for one GOOS, and a module may be linked on one
   # system alone, so each runs once for every system of BUILT, on any host. As
