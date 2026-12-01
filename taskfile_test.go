@@ -370,6 +370,7 @@ func TestATestMemberIsJudgedByHatchTests(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				copyGate(t, dir)
 				for name, text := range map[string]string{
 					"go.mod":    "module example.invalid/kiosk\n\n" + goLine + "\n",
 					"k_test.go": "package kiosk\n\nimport \"testing\"\n\n" + c.file + "\n",
@@ -461,7 +462,7 @@ func keptExits(t *testing.T, path string, failed bool) {
 // TestTheReleaseTestIsSkippedByTestAndRunInRelease holds the one test test leaves to
 // release, to its function's own name, read from the function itself:
 // release-tests runs it by that name alone, and release's members include release-tests while
-// pre-push's, the leak tier's, do not. The race tests' one script is the only one with a -skip,
+// pre-push's, the leak tier's, do not. The race tests' one command is the only one with a -skip,
 // and TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne holds what each tier skips.
 //
 // What it costs when this fails: the test is renamed and runs in neither tier, or a -skip
@@ -475,7 +476,7 @@ func TestTheReleaseTestIsSkippedByTestAndRunInRelease(t *testing.T) {
 	file := string(raw)
 	pattern := "'^" + funcName(TestTheVersionCheckRefusesAnythingButOneTag) + "$'"
 	for _, c := range []struct{ task, want string }{
-		{"test", `-skip "$skip" ./...`},
+		{"test", `-skip '{{if eq .TIER "release"}}` + strings.Trim(pattern, "'") + `{{else}}`},
 		{"release-tests", "-run " + pattern + " ."},
 		{"release-members", "\n      - release-tests\n"},
 	} {
@@ -484,7 +485,7 @@ func TestTheReleaseTestIsSkippedByTestAndRunInRelease(t *testing.T) {
 		}
 	}
 	if n := strings.Count(file, "-skip "); n != 1 {
-		t.Errorf("Taskfile.yml has %d -skip flags, and wants the race tests' script's alone", n)
+		t.Errorf("Taskfile.yml has %d -skip flags, and wants the race tests' command's alone", n)
 	}
 	if strings.Contains(taskBlock(t, file, "pre-push"), "release-tests") {
 		t.Errorf("pre-push runs release-tests:\n%s", taskBlock(t, file, "pre-push"))
@@ -494,8 +495,9 @@ func TestTheReleaseTestIsSkippedByTestAndRunInRelease(t *testing.T) {
 // TestTheRaceTestsRaceWhereGoHasARaceDetector holds the race flag of test, test-release and
 // release-tests, the three runs of hatch tests, to Go's own answer, from go-task's dry run of
 // test and release, which runs nothing: for a system with a race detector, linux/amd64, each run
-// has -race and none says it runs without; for one with none, windows/arm64 and freebsd/arm64, no
-// run has -race and each says it runs without, and why; and go list failing for any other
+// has -race; for one with none, windows/arm64 and freebsd/arm64, no run has -race; each run goes
+// through internal/cmd/gate's test or hatch step, which says where it runs without, and why, as
+// the gate's own tests hold; and go list failing for any other
 // reason, a bad GOFLAGS here, stops the run with what go said, never dropping -race. That run
 // is for linux/amd64, which has a race detector: for a system with none, go list says so before
 // it reads GOFLAGS, and the run rightly goes on without -race (on windows-11-arm, CI run
@@ -507,7 +509,6 @@ func TestTheReleaseTestIsSkippedByTestAndRunInRelease(t *testing.T) {
 func TestTheRaceTestsRaceWhereGoHasARaceDetector(t *testing.T) {
 	t.Parallel()
 	bin := taskBin(t)
-	const without = `without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says`
 	hatchTests := regexp.MustCompile(`(?m)^.*hatch tests --timeout .*$`)
 	for _, c := range []struct {
 		env  []string
@@ -534,10 +535,11 @@ func TestTheRaceTestsRaceWhereGoHasARaceDetector(t *testing.T) {
 				if has := slices.Contains(strings.Fields(run), "-race"); has != c.race {
 					t.Errorf("hatch tests runs with -race: %v, and wants %v: %s", has, c.race, run)
 				}
-			}
-			n := strings.Count(string(out), without)
-			if want := map[bool]int{true: 0, false: 3}[c.race]; n != want {
-				t.Errorf("%d runs say %q, and want %d:\n%s", n, without, want, out)
+				// The gate says a run has no race detector where its line has no -race:
+				// internal/cmd/gate's TestWithoutRaceSaysWhyAndWithItSaysNothing holds the line.
+				if !strings.Contains(run, "internal/cmd/gate test ") && !strings.Contains(run, "internal/cmd/gate hatch ") {
+					t.Errorf("hatch tests runs with no internal/cmd/gate test or hatch step before it, which says where it runs without -race: %s", run)
+				}
 			}
 		})
 	}
@@ -553,11 +555,9 @@ func TestTheRaceTestsRaceWhereGoHasARaceDetector(t *testing.T) {
 	})
 }
 
-// exportsRace is the line of each tier's test run that adds its race to GORACE, and the only line
-// of the two tiers that names GORACE:
-// TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne wants it right after the line that
-// sets race, as go-task's dry run prints them.
-const exportsRace = `if [ -n "$race" ]; then GORACE="${GORACE:+$GORACE }$race"; export GORACE; fi`
+// gateTest matches each tier's race tests' line in go-task's dry run: the task's name, and the
+// flags, the skip and the GORACE option it hands internal/cmd/gate's test step.
+const gateTest = `(?m)^task: \[([a-z-]+)\] go run \./internal/cmd/gate test -tier '[a-z]+' -os '[a-z0-9]+' -flags '([^']*)' -skip '([^']*)' -gorace '([^']*)' `
 
 // TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne holds the flags and the skip each
 // tier's race tests run with, from go-task's dry run of the two tiers, which runs
@@ -565,10 +565,11 @@ const exportsRace = `if [ -n "$race" ]; then GORACE="${GORACE:+$GORACE }$race"; 
 // package's pass, and skips release-tests' one and the one test over 1 s that guards no fail-open,
 // each by its function's own name. release's test-release has -count=1 and -shuffle=on and skips
 // release-tests' one alone. test's own run adds atexit_sleep_ms=0 to GORACE, and release's
-// test-release adds nothing, so it keeps the race detector's pause at exit. The
-// line right after race's in each is exportsRace, and no other line of the two tiers names GORACE,
-// nor any line of Taskfile.yml outside its comments, an env: among them, which a dry run does not
-// print, so race's value is what reaches the race detector.
+// test-release adds nothing, so it keeps the race detector's pause at exit. Each hands its option
+// to internal/cmd/gate's test step, -gorace, which adds it after the caller's own GORACE (its
+// TestGORACEKeepsTheCallersOptionsFirst), and no line of the two tiers names GORACE, nor any
+// line of Taskfile.yml outside its comments, an env: among them, which a dry run does not
+// print, so the tier's option is what reaches the race detector.
 // release's members hold test-release and not test, and pre-push, the leak tier, holds neither.
 // Each of two runs gives one tier's TIER and TASK, both in its environment and on its command
 // line, where go-task takes a variable over its special ones, and each tier's must stay its own.
@@ -607,11 +608,8 @@ func TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne(t *testing.T) {
 				t.Fatalf("task --dry test release, %q: %v:\n%s", caller, err, out)
 			}
 			runs := map[string][]run{}
-			for _, m := range regexp.MustCompile(`(?m)^task: \[([a-z-]+)\] flags='([^']*)'; skip='([^']*)'; race='([^']*)'\r?\n([^\r\n]*?)\r?$`).FindAllStringSubmatch(string(out), -1) {
+			for _, m := range regexp.MustCompile(gateTest).FindAllStringSubmatch(string(out), -1) {
 				runs[m[1]] = append(runs[m[1]], run{m[2], m[3], m[4]})
-				if m[5] != exportsRace {
-					t.Errorf("%q from the caller: task %s's line after its race is %q, want %q, which adds race and nothing else to GORACE:\n%s", caller, m[1], m[5], exportsRace, out)
-				}
 			}
 			var naming []string
 			for line := range strings.Lines(string(out)) {
@@ -619,8 +617,8 @@ func TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne(t *testing.T) {
 					naming = append(naming, strings.TrimRight(line, "\r\n"))
 				}
 			}
-			if len(naming) != len(wants) {
-				t.Errorf("%q from the caller: %d lines of the two tiers name GORACE, want %d, each tier's exportsRace:\n%s", caller, len(naming), len(wants), strings.Join(naming, "\n"))
+			if len(naming) != 0 {
+				t.Errorf("%q from the caller: %d lines of the two tiers name GORACE, want none, as the gate's -gorace adds the tier's option:\n%s", caller, len(naming), strings.Join(naming, "\n"))
 			}
 			for task, want := range wants {
 				if got := runs[task]; len(got) != 1 || got[0] != want {
@@ -634,16 +632,16 @@ func TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := string(raw)
-	// A dry run prints no env:, so the file's own lines are read too: outside its comments,
-	// exportsRace is the one line that names GORACE.
+	// A dry run prints no env:, so the file's own lines are read too: outside its comments, no
+	// line names GORACE.
 	var setting []string
 	for line := range strings.Lines(file) {
 		if line = strings.TrimSpace(line); !strings.HasPrefix(line, "#") && strings.Contains(line, "GORACE") {
 			setting = append(setting, line)
 		}
 	}
-	if len(setting) != 1 || setting[0] != exportsRace {
-		t.Errorf("Taskfile.yml's lines that name GORACE, outside its comments, are %q, want exportsRace alone", setting)
+	if len(setting) != 0 {
+		t.Errorf("Taskfile.yml's lines that name GORACE, outside its comments, are %q, want none", setting)
 	}
 	if prePush := taskBlock(t, file, "pre-push"); strings.Contains(prePush, "test") {
 		t.Errorf("pre-push runs test, and it is the leak tier alone:\n%s", prePush)
@@ -657,12 +655,13 @@ func TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne(t *testing.T) {
 // TestWarmBuildsAndRunsNothing holds warm, the untimed step before a timed Tag run,
 // to building and no test. go-task's dry run of it runs no task but warm, so
 // no member, gate or budget step. Its go commands are these and no other: go list -export,
-// which compiles and runs nothing it builds, once for each system in SYSTEMS, and once more, with
-// -e, for each port go tool dist list names of a GOOS SYSTEMS leaves out, the build
-// TestLintReadsEverySystemTheModuleBuildsFor wants to fail; go vet, once for
-// each in BUILT, as systems runs it; go test -c, once, for the race build, which builds and
-// vets the test binaries and runs none; go install, once, taskBin's build of go-task; and
-// go tool -n, which builds a tool and prints where. No other task names warm, so no tier runs it and none of its time is a tier's.
+// which compiles and runs nothing it builds, once for each system in SYSTEMS; internal/cmd/gate's
+// ports step, once, which runs go list -export with -e for each port go tool dist list names of
+// a GOOS SYSTEMS leaves out, the build TestLintReadsEverySystemTheModuleBuildsFor wants to fail;
+// go vet, once for each in BUILT, as systems runs it; go test -c, once, for the race build, which
+// builds and vets the test binaries and runs none; go install, once, taskBin's build of go-task;
+// and the gate's tools step, once, which runs go tool -n for each tool, building it and printing
+// where. No other task names warm, so no tier runs it and none of its time is a tier's.
 //
 // What it costs when this fails: the untimed step runs a test or a gate, so a host's first
 // run of the tier goes untimed under another name, or a tier pays for
@@ -684,13 +683,14 @@ func TestWarmBuildsAndRunsNothing(t *testing.T) {
 			}
 		}
 	}
-	count := func(name string) int {
+	value := func(name string) string {
 		m := regexp.MustCompile(`\n  ` + name + `: (.+)\n`).FindStringSubmatch(file)
 		if m == nil {
 			t.Fatalf("Taskfile.yml has no var %s", name)
 		}
-		return len(strings.Fields(m[1]))
+		return m[1]
 	}
+	count := func(name string) int { return len(strings.Fields(value(name))) }
 	cmd := toolTask(t.Context(), "--dry", "warm")
 	isolate(cmd)
 	out, err := toolOutput(cmd)
@@ -700,14 +700,15 @@ func TestWarmBuildsAndRunsNothing(t *testing.T) {
 	// Each command warm may run, whole, and how many times, by the vars it runs for.
 	allowed := map[string]int{
 		"go list -export -test -deps ./... > /dev/null": count("SYSTEMS"),
-		// The ports SYSTEMS leaves out, one loop over go tool dist list.
-		"go tool dist list | while IFS=/ read -r goos goarch; do": 1,
-		"go list -e -export -deps ./... > /dev/null || exit 1":    1,
+		// The ports SYSTEMS leaves out: internal/cmd/gate's ports step reads go tool dist list
+		// and runs go list -e -export -deps for each, and its run_test.go holds which.
+		"go run ./internal/cmd/gate ports " + value("SYSTEMS"): 1,
 		"go vet ./...":                          count("BUILT"),
 		"go test -race -c -o .task/warm/ ./...": 1,
 		// taskBin's install, whose link Go caches apart from go tool's build of go-task.
 		"go install -modfile=tools/task.mod github.com/go-task/task/v3/cmd/task": 1,
-		`go tool -modfile="$mod" -n "$tool" > /dev/null || exit 1`:               1,
+		// go tool -n for each modfile of tools/, by the gate's tools step.
+		"go run ./internal/cmd/gate tools": 1,
 	}
 	runs := map[string]int{}
 	for line := range strings.Lines(string(out)) {
@@ -785,6 +786,28 @@ func copyTree(t *testing.T, dst string) {
 	})
 	if err != nil {
 		t.Fatalf("copying the tree to %s: %v", dst, err)
+	}
+}
+
+// copyGate copies internal/cmd/gate's files but its tests into dir, under the same path: the
+// command a task's line runs, which a copy of the Taskfile needs beside it.
+func copyGate(t *testing.T, dir string) {
+	t.Helper()
+	gate := filepath.Join("internal", "cmd", "gate")
+	names, err := filepath.Glob(filepath.Join(gate, "*.go"))
+	if err != nil || len(names) == 0 {
+		t.Fatalf("internal/cmd/gate's files: %q, %v", names, err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, gate), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		if err := copyFile(name, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -1050,6 +1073,7 @@ func (r budgetRig) folder(t *testing.T, budgets string) string {
 			}
 		}
 	}
+	copyGate(t, dir)
 	return dir
 }
 
@@ -1381,7 +1405,7 @@ func TestThePromiseIndexGateRunsInPreCommit(t *testing.T) {
 	}
 }
 
-// TestTheAPIGateRunsInCIAndRelease fails when api, the apidiff gate, is not run by CI on a pull
+// TestTheAPIGateRunsInCIAndRelease fails when api, testkit's apigate, is not run by CI on a pull
 // request and a member of the release tier: a removed name, or a Windows-only one not in
 // api/systems.txt, would otherwise reach a tag with every other test green. pre-push no longer
 // runs it: that tier is the leak tier alone.

@@ -58,7 +58,7 @@ func TestTheSecondAccountTestsAreLeftOutOffCIAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listed := "other='" + strings.Join(names, "|") + "'"
+	listed := "-other '" + strings.Join(names, "|") + "'"
 	if strings.Count(string(taskfile), listed) != 1 {
 		t.Fatalf("Taskfile.yml does not list peer's tests of a second account once, as %s", listed)
 	}
@@ -100,6 +100,7 @@ func TestTheSecondAccountTestsAreLeftOutOffCIAlone(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			copyGate(t, dir)
 			for name, text := range map[string]string{
 				"go.mod":    "module example.invalid/kiosk\n\n" + goLine + "\n",
 				"k_test.go": "package kiosk\n\nimport \"testing\"\n\n" + tests,
