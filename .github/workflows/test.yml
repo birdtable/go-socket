@@ -105,7 +105,9 @@ jobs:
           fi
           echo "${why:-with -race}" > "$RUNNER_TEMP/race"
           rc=0
+          start=$SECONDS
           go test -json $race -shuffle=on -count=1 ./... > "$RUNNER_TEMP/test.json" || rc=$?
+          echo "$((SECONDS - start))" > "$RUNNER_TEMP/test.seconds"
           echo "$rc" > "$RUNNER_TEMP/test.code"
           exit "$rc"
       # Deletes the second account on every path, a failed or cancelled run's too, and blanks its
@@ -125,7 +127,7 @@ jobs:
           }
           "deleted the second account $name"
       # Counts the passed, failed and skipped tests and subtests, writes them to the job summary
-      # and the log, and fails if go test failed, any test failed or was skipped, or none passed.
+      # and the log with go test's time, each package's and the ten slowest tests', and fails if go test failed, any test failed or was skipped, or none passed.
       # A red run is named by internal/cmd/testred, as the tiers name theirs: each failed test,
       # test that never ended (the one go test's -timeout stopped, whose panic names no test as
       # failed), failed package and failed build, with its output.
@@ -145,6 +147,24 @@ jobs:
           line="$line $skipped skipped, $race, -shuffle=on -count=1"
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          # The time go test took, each package's, and the ten slowest tests, subtests apart, so
+          # what spends a run's time is read from the run itself.
+          {
+            echo
+            echo "go test took $(cat "$RUNNER_TEMP/test.seconds" 2>/dev/null || echo unread) s."
+            echo "The packages, slowest first, in seconds:"
+            echo '```'
+            jq -s -r '[.[] | select(.Test == null and (.Action == "pass" or .Action == "fail")
+                and .Elapsed != null)] | sort_by(-.Elapsed) | .[]
+                | "\(.Elapsed)\t\(.Action)\t\(.Package)"' "$j" | tr -d '\r'
+            echo '```'
+            echo "The ten slowest tests, subtests apart, in seconds:"
+            echo '```'
+            jq -s -r '[.[] | select(.Test != null and (.Test | contains("/") | not)
+                and (.Action == "pass" or .Action == "fail"))] | sort_by(-.Elapsed) | .[:10][]
+                | "\(.Elapsed)\t\(.Package)\t\(.Test)"' "$j" | tr -d '\r'
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
           jq -j 'select(.Action == "build-output") | .Output' "$j"
           red=0
           code=$(cat "$RUNNER_TEMP/test.code" 2>/dev/null || echo unread)
