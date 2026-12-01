@@ -184,23 +184,26 @@ func (g gate) hatchTests(run string, argv []string, race, exits string) int {
 }
 
 // toFiles runs argv with env added, its stdout to run.out and its stderr to run.err, and is its
-// exit code, or -1, saying why, where the files could not be made.
+// exit code, or -1, saying why, where the files could not be made or closed.
 func (g gate) toFiles(run string, env, argv []string) int {
 	out, err := os.Create(run + ".out")
 	if err != nil {
 		fmt.Fprintf(g.stderr, "test: %v\n", err)
 		return -1
 	}
-	defer out.Close()
 	errs, err := os.Create(run + ".err")
 	if err != nil {
+		fmt.Fprintf(g.stderr, "test: %v\n", errors.Join(err, out.Close()))
+		return -1
+	}
+	cmd := g.command(env, argv...)
+	cmd.Stdout, cmd.Stderr = out, errs
+	code := g.code("test", cmd.Run())
+	if err := errors.Join(out.Close(), errs.Close()); err != nil {
 		fmt.Fprintf(g.stderr, "test: %v\n", err)
 		return -1
 	}
-	defer errs.Close()
-	cmd := g.command(env, argv...)
-	cmd.Stdout, cmd.Stderr = out, errs
-	return g.code("test", cmd.Run())
+	return code
 }
 
 // red says what made the run red, by name, from what it kept: internal/cmd/testred's read of the
