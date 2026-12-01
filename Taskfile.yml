@@ -137,7 +137,7 @@ tasks:
       - systems
       - test-release
       - release-tests
-      - lint
+      - lint-release
       - api
       - vuln
       - licenses
@@ -482,13 +482,13 @@ tasks:
     generates: [.task/pass/lint]
     cmds:
       - rm -f .task/pass/lint
-      - cmd: '{{.LINT}} config verify'
+      - cmd: &lint-verify '{{.LINT}} config verify'
         timeout: 10m
       # go tool -n builds the linter for this system and prints where it is;
       # GOOS and GOARCH then reach only the runs, each of which lints the files
       # of its system. --allow-parallel-runners lets the runs, and another
       # clone's, share the linter's cache instead of refusing.
-      - cmd: |
+      - cmd: &lint-run |
           bin="$({{.LINT_BUILT}})" || exit 1
           pids=""
           for sys in {{.SYSTEMS}}; do
@@ -500,6 +500,21 @@ tasks:
           exit $bad
         timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/lint
+
+  # lint-release is lint as release runs it: the same two commands, each with 20 minutes. Release
+  # runs lint beside every race test again, and on a cold three-core hosted macOS runner lint's
+  # 10 minutes fell with nothing hung (release-tier run 46593014979, its tests green). Pre-push's
+  # lint keeps 10 minutes. go-task takes no template in a timeout:, so each task holds its own.
+  # Release removes every stamp first and skips no member, so it names no sources: and no stamp.
+  # TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang holds both and which tier runs each.
+  lint-release:
+    internal: true
+    desc: "lint as release runs it: the same commands, each with 20 minutes."
+    cmds:
+      - cmd: *lint-verify
+        timeout: 20m
+      - cmd: *lint-run
+        timeout: 20m
 
   # api holds the exported surface three ways, with
   # apidiff (tools/apidiff.mod) for darwin, linux and windows, from export data it writes

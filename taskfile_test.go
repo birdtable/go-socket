@@ -1672,11 +1672,15 @@ func TestTheAPIGateRunsInPrePushAndRelease(t *testing.T) {
 
 // TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang holds the timeout of each command of the
 // release members that build a tool, download modules or build for a system (tidy, systems, lint, api,
-// size, verify, gorelease, changelog) to 10 minutes or more, and test-release's to 20 minutes or more.
+// size, verify, gorelease, changelog) to 10 minutes or more, and test-release's and lint-release's to
+// 20 minutes or more.
 // A cold CI runner builds apidiff, gorelease and golangci-lint from nothing and downloads the module
 // graph, and a timeout of 2 minutes there failed api by speed (the first release-tier run); the Mac's
 // budget judges speed. test-release runs every race test again on a runner shared with every other
-// member, and 10 minutes cut it short on macOS (release-tier run 46536882398).
+// member, and 10 minutes cut it short on macOS (release-tier run 46536882398). lint-release is lint
+// with 20 minutes on each command, and release's members hold it and not lint: beside the race
+// tests, lint's 10 minutes fell on hosted macOS with nothing hung (release-tier run 46593014979).
+// pre-push's members hold lint, whose commands keep 10 minutes each.
 //
 // It also holds each run of hatch tests to its own three limits, read from go-task's dry run of the
 // two tiers, which runs nothing, and its task's one timeout:. pre-push's test runs go test at 9m and
@@ -1701,7 +1705,7 @@ func TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang(t *testing.T) {
 		least int
 	}{
 		{"tidy", 10}, {"systems", 10}, {"lint", 10}, {"api", 10}, {"size", 10}, {"verify", 10}, {"gorelease", 10}, {"changelog", 10},
-		{"test-release", 20},
+		{"test-release", 20}, {"lint-release", 20},
 	} {
 		block := taskBlock(t, string(raw), row.task)
 		found := minutes.FindAllStringSubmatch(block, -1)
@@ -1713,6 +1717,25 @@ func TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang(t *testing.T) {
 				t.Errorf("%s has a timeout of %d minutes, and want %d or more: it guards a hang, not speed", row.task, n, row.least)
 			}
 		}
+	}
+
+	for _, c := range []struct {
+		task  string
+		limit string
+	}{{"lint", "10"}, {"lint-release", "20"}} {
+		var limits []string
+		for _, m := range minutes.FindAllStringSubmatch(taskBlock(t, string(raw), c.task), -1) {
+			limits = append(limits, m[1]+"m")
+		}
+		if !slices.Equal(limits, []string{c.limit + "m", c.limit + "m"}) {
+			t.Errorf("%s's commands have the timeouts %v, and want two, each %sm", c.task, limits, c.limit)
+		}
+	}
+	if m := regexp.MustCompile(`deps: \[([^\]]*)\]`).FindStringSubmatch(taskBlock(t, string(raw), "pre-push-members")); m == nil || !slices.Contains(strings.Split(m[1], ", "), "lint") || slices.Contains(strings.Split(m[1], ", "), "lint-release") {
+		t.Errorf("pre-push's members hold lint-release, or not lint:\n%s", taskBlock(t, string(raw), "pre-push-members"))
+	}
+	if release := taskBlock(t, string(raw), "release-members"); !strings.Contains(release, "\n      - lint-release\n") || strings.Contains(release, "\n      - lint\n") {
+		t.Errorf("release's members hold lint, or not lint-release:\n%s", release)
 	}
 
 	cmd := toolTask(t.Context(), "--dry", "pre-push-members", "release", "VERSION=v0.1.1")
