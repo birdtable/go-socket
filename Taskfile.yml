@@ -435,7 +435,10 @@ tasks:
           fi
           cat "$run.err"
           if [ "$code" -ne 0 ]; then
-            grep '"Action":"fail"' "$run.out" || true
+            # What made it red, by name: internal/cmd/testred reads the kept json for each
+            # failed test, test that never ended, failed package and build, with its output.
+            CGO_ENABLED=0 go run ./internal/cmd/testred "$run.out" || echo "test: internal/cmd/testred could not read $run.out" >&2
+            if [ -s "$run.exits" ]; then echo "test: each test binary's start and end, from $run.exits:"; cat "$run.exits"; fi
             tail -n 1 "$run.out"
             if [ -s "$run.out" ]; then out="kept"; else out="empty"; fi
             echo "test: hatch tests exited $code; go test's json and the verdict are $out in $run.out, the stderr in $run.err$exits"

@@ -314,14 +314,17 @@ func TestTheVersionCheckRefusesAnythingButOneTag(t *testing.T) {
 // test-release's: the copy's test takes TIER release, which test-release sets, as test-release is
 // internal and no caller runs it alone. Each but the pass is red: the run names hatch's exit and
 // the files it kept under build/, and the json kept ends in hatch's verdict, red
-// for the reason the row has. Where the run goes through internal/cmd/testexec, in release and on
+// for the reason the row has, and the run's own output names what made it red, by
+// internal/cmd/testred: the failed test and its message, or that the stream names none. Where
+// the run goes through internal/cmd/testexec, in release and on
 // Windows, it keeps an exits file too (keptExits); elsewhere pre-push runs without testexec, which
 // would cost it go test's cache, and keeps the json and the stderr alone. The pass leaves build/
 // with no file, the built testexec included.
 //
 // What it costs when this fails: a tier passes on a skipped test, or on none, as go test does;
 // or a pre-push that fails in its test member leaves nothing to say why, as two of ten Windows
-// tiers did, or a pass leaves a file a run a day.
+// tiers did, or a red release-tier job names no test, as go-socket's run 46583124322 did on
+// windows-11-arm and macos-latest; or a pass leaves a file a run a day.
 func TestATestMemberIsJudgedByHatchTests(t *testing.T) {
 	t.Parallel()
 	bin := taskBin(t)
@@ -358,6 +361,8 @@ func TestATestMemberIsJudgedByHatchTests(t *testing.T) {
 					filepath.Join("tools", "hatch.sum"),
 					filepath.Join("internal", "cmd", "testexec", "main.go"),
 					filepath.Join("internal", "cmd", "testexec", "run.go"),
+					filepath.Join("internal", "cmd", "testred", "main.go"),
+					filepath.Join("internal", "cmd", "testred", "run.go"),
 				} {
 					if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700); err != nil {
 						t.Fatal(err)
@@ -416,6 +421,16 @@ func keptRed(t *testing.T, dir string, out []byte, err error, verdict string, th
 	}
 	if failed && (!bytes.Contains(json, []byte(`"Action":"fail"`)) || !bytes.Contains(json, []byte("the fuser is cold"))) {
 		t.Fatalf("the json kept holds no fail of go test's:\n%s", json)
+	}
+	said := `(?m)^testred: the stream names no failed test, no test that never ended, no failed package and no failed build\r?$`
+	if failed {
+		said = `(?m)^testred: FAIL example\.invalid/kiosk TestPress\r?\n(?:    .*\r?\n)*?    .*the fuser is cold\r?$`
+	}
+	if !regexp.MustCompile(said).Match(out) {
+		t.Fatalf("the red run does not name what made it red, %s:\n%s", said, out)
+	}
+	if exits := bytes.Contains(out, []byte("test: each test binary's start and end, from ")); exits != through {
+		t.Fatalf("the red run prints the exits file: %v, and wants %v, as it goes through testexec:\n%s", exits, through, out)
 	}
 	if rel, err := filepath.Rel(filepath.Join(dir, "build"), filepath.FromSlash(string(m[1]))); err != nil || strings.Contains(rel, string(filepath.Separator)) || strings.HasPrefix(rel, "..") {
 		t.Fatalf("the json is kept at %s, and want it in build/", m[1])

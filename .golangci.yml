@@ -195,10 +195,11 @@ linters:
               desc: "layers.yaml: caller does not import peer"
             - pkg: github.com/birdtable/go-socket/listen
               desc: "layers.yaml: caller does not import listen"
-        # layers.yaml: internal/cmd/measure and internal/cmd/testexec, the
-        # repo's tasks, import the standard library alone, their tests included.
+        # layers.yaml: internal/cmd/measure, internal/cmd/testexec and
+        # internal/cmd/testred, the repo's tasks, import the standard library
+        # alone, their tests included.
         layer-measure:
-          files: ["**/internal/cmd/measure/**", "**/internal/cmd/testexec/**"]
+          files: ["**/internal/cmd/measure/**", "**/internal/cmd/testexec/**", "**/internal/cmd/testred/**"]
           list-mode: strict
           allow:
             - $gostd
