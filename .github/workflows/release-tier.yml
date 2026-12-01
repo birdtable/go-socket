@@ -1,10 +1,12 @@
-# Runs the release tier, go tool task release, once on each of GitHub's hosted runners, Linux, Windows
-# and macOS, at the commit a person names: a run by hand, with that commit's full sha and the tag the
-# notes are for (as v0.7.0), and never by anything else. It publishes nothing: no tag, no release, no
-# push, and its token reads the repository's contents alone. It holds no secret. Every module is
-# fetched through the public Go module proxy alone, and nothing is kept in the Actions cache. A run
-# of one sha is the only one of that sha at a time. A macOS job the hosted pool never gives a runner
-# ends cancelled with no step run; it wants a rerun, not a debug.
+# Runs the release tier, go tool task release, once on each of GitHub's hosted runners, Linux and
+# Windows on amd64 and arm64 and macOS on arm64, at the commit a person names: a run by hand, with
+# that commit's full sha and the tag the notes are for (as v0.7.0), and never by anything else. It
+# publishes nothing: no tag, no release, no push, and its token reads the repository's contents
+# alone. It holds no secret. Every module is fetched through the public Go module proxy alone, and
+# nothing is kept in the Actions cache. A run of one sha is the only one of that sha at a time. A macOS job the hosted pool never gives a runner
+# ends cancelled with no step run; it wants a rerun, not a debug. On Windows the job makes a local
+# account of its own, with a password made in the job and masked, for peer's tests of a second
+# account, and deletes it after the tier on every path.
 name: release-tier
 
 # The run is named by what it proves, its tag and its sha, since GitHub shows the head of the ref it
@@ -36,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     env:
@@ -68,8 +70,42 @@ jobs:
             exit 1
           fi
           echo "the release tier runs at $head"
+      # On Windows, the second local account that peer's tests of one run as
+      # (peer/secondaccount_windows_test.go), made for this job alone and deleted after the tier on
+      # every path. Its name and its password are new each run, from .NET's cryptographic random
+      # source; the password is masked before its first use, reaches the tier through GITHUB_ENV
+      # alone, and is never printed. The tier is red under GitHub Actions with no account named.
+      - name: make the second account
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+          $b = [byte[]]::new(6); $rng.GetBytes($b)
+          $name = 'gs' + [System.Convert]::ToHexString($b).ToLowerInvariant()
+          "TESTENV_OTHER_ACCOUNT=$name" >> $env:GITHUB_ENV
+          $p = [byte[]]::new(9); $rng.GetBytes($p)
+          $pw = ([System.Convert]::ToBase64String($p) -replace '[+/]', 'x').Substring(0, 11) + 'aZ7'
+          "::add-mask::$pw"
+          net user $name $pw /add /expires:never > $null
+          if ($LASTEXITCODE -ne 0) { "net user did not add the second account $name, exit $LASTEXITCODE"; exit 1 }
+          "TESTENV_OTHER_ACCOUNT_PASSWORD=$pw" >> $env:GITHUB_ENV
+          "made the second account $name"
       # The tier through the pinned go-task, as a person runs it: every member, none skipped.
       - name: release
         env:
           VERSION: ${{ inputs.version }}
         run: go tool -modfile=tools/task.mod task release VERSION="$VERSION"
+      # Deletes the second account on every path, a failed or cancelled run's too, and blanks its
+      # password for any step after this.
+      - name: delete the second account
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "TESTENV_OTHER_ACCOUNT_PASSWORD=" >> $env:GITHUB_ENV
+          $name = $env:TESTENV_OTHER_ACCOUNT
+          if (-not $name) { "no second account was named"; exit 0 }
+          net user $name > $null 2>&1
+          if ($LASTEXITCODE -ne 0) { "no second account $name was added"; exit 0 }
+          net user $name /delete > $null
+          if ($LASTEXITCODE -ne 0) { "net user did not delete the second account $name, exit $LASTEXITCODE"; exit 1 }
+          "deleted the second account $name"

@@ -3,9 +3,9 @@
 # every system's files and the tests: listen, peer and caller never import one
 # another, each library is imported by the package its row names alone, only
 # a test imports github.com/birdtable/go-testkit, the environment every
-# package's tests start from, and internal/cmd/measure and
-# internal/cmd/testexec import the standard library alone, their tests
-# included.
+# package's tests start from, and internal/cmd/measure,
+# internal/cmd/testexec and internal/cmd/testred import the standard library
+# alone, their tests included.
 # No program reads this file: each row's may and external are written into
 # those depguard rows by hand, so a row added or changed here changes its
 # rows there in the same commit.
@@ -45,7 +45,8 @@ layers:
     packages:
       - internal/cmd/measure
       - internal/cmd/testexec
+      - internal/cmd/testred
     may: []
     external: []
-    holds: "the programs the Taskfile runs: one prints the size, one starts each test binary for go test and records how it ended"
+    holds: "the programs the Taskfile runs: one prints the size, one starts each test binary for go test and records how it ended, one names what made a red test run red"
     why: "a task of the repo imports only the standard library, and no package imports it"
