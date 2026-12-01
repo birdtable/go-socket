@@ -133,7 +133,8 @@ jobs:
           }
           "deleted the second account $name"
       # Counts the passed, failed and skipped tests and subtests, writes them to the job summary
-      # and the log with go test's time, each package's and the ten slowest tests', and fails if go test failed, any test failed or was skipped, or none passed.
+      # and the log with go test's time, each package's and the ten slowest tests', and fails if
+      # go test failed, any test failed or was skipped, or none passed.
       # A red run is named by internal/cmd/testred, as the tiers name theirs: each failed test,
       # test that never ended (the one go test's -timeout stopped, whose panic names no test as
       # failed), failed package and failed build, with its output.
@@ -157,7 +158,8 @@ jobs:
           # what spends a run's time is read from the run itself.
           {
             echo
-            echo "go test took $(cat "$RUNNER_TEMP/test.seconds" 2>/dev/null || echo unread) s, after an untimed build."
+            took=$(cat "$RUNNER_TEMP/test.seconds" 2>/dev/null || echo unread)
+            echo "go test took $took s, after an untimed build."
             echo "The packages, slowest first, in seconds:"
             echo '```'
             jq -s -r '[.[] | select(.Test == null and (.Action == "pass" or .Action == "fail")
