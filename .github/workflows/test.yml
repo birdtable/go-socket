@@ -110,14 +110,21 @@ jobs:
           # Taskfile's warm builds them: hatch and go-task through go tool -n, which caches each
           # build, and taskBin's go install of go-task, whose link Go caches apart. Without them
           # the run below holds their cold builds, and every test that starts one waits on them.
+          # On Windows, last, Windows PowerShell once, loading the .NET types listen's pipe
+          # tests read a pipe back with: its first start on a fresh runner held each of those
+          # tests up to the same second, 50 s on windows-latest and 90 s on windows-11-arm.
           # A build that fails here fails go test below, which names it.
+          ps='[void][System.IO.Pipes.NamedPipeClientStream]'
+          ps="$ps; [Security.Principal.WindowsIdentity]::GetCurrent().User.Value"
           warm="an untimed build"
           if ! {
             go test $race -c -o "$RUNNER_TEMP/warm/" ./... &&
               go tool -modfile=tools/hatch.mod -n hatch &&
               go tool -modfile=tools/task.mod -n task &&
               GOBIN="$RUNNER_TEMP/warm-bin" go install -modfile=tools/task.mod \
-                github.com/go-task/task/v3/cmd/task
+                github.com/go-task/task/v3/cmd/task &&
+              { [ "$RUNNER_OS" != Windows ] ||
+                powershell.exe -NoProfile -NonInteractive -Command "$ps"; }
           } > "$RUNNER_TEMP/warm.log" 2>&1; then
             echo "the untimed build failed; go test below names why"
             warm="a failed untimed build, so its time holds a cold build"
