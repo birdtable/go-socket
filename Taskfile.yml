@@ -13,7 +13,10 @@
 # need it.
 #
 # A tier is a task whose members run together (deps:), each command of a member
-# with a timeout:, so a member that hangs fails by its name. A member waits only
+# with a timeout:, so a member that hangs fails by its name. A timeout guards a hang and not speed:
+# a member that builds a tool, downloads modules or builds for a system gets 10 minutes, since a
+# cold CI runner builds apidiff, gorelease or golangci-lint from nothing. The Mac's budget
+# (gate/budgets.yaml) judges speed. A member waits only
 # for one it needs; none of these needs another, so none waits. pre-commit
 # builds and vets for this system, and runs the second consumer's tests
 # (second); release has systems instead, which builds and vets for the four,
@@ -137,7 +140,7 @@ tasks:
       - systems
       - test-release
       - release-tests
-      - lint
+      - lint-release
       - api
       - vuln
       - licenses
@@ -220,7 +223,7 @@ tasks:
           load={{shellQuote .LOAD}}
           case "$tier" in pre-commit|release) ;; *) echo "budget: TIER is '$tier', and wants pre-commit or release" >&2; exit 1 ;; esac
           here='{{OS}}-{{ARCH}}'
-          if grep -Eq "^host: $here[[:space:]]*\$" gate/budgets.yaml; then
+          if [ -z "${GITHUB_ACTIONS:-}" ] && grep -Eq "^host: $here[[:space:]]*\$" gate/budgets.yaml; then
             row="$tier-budget"
           elif [ "$tier" = release ] && [ -z "${GITHUB_ACTIONS:-}" ] && { [ "$here" = linux-amd64 ] || [ "$here" = windows-amd64 ]; }; then
             row=release-budget-session
@@ -260,7 +263,7 @@ tasks:
     cmds:
       - rm -f .task/pass/tidy
       - cmd: go mod tidy -diff
-        timeout: 2m
+        timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/tidy
 
   build:
@@ -311,10 +314,10 @@ tasks:
       - rm -f .task/pass/systems
       - for: {var: BUILT}
         cmd: CGO_ENABLED=0 GOOS={{.ITEM}} go build ./...
-        timeout: 5m
+        timeout: 10m
       - for: {var: BUILT}
         cmd: CGO_ENABLED=0 GOOS={{.ITEM}} go vet ./...
-        timeout: 5m
+        timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/systems
 
   test:
@@ -325,6 +328,14 @@ tasks:
     # sets it. The script refuses any TIER but the two.
     vars:
       TIER: pre-push
+      # RACE is -race where Go has a race detector for the system go builds for, and empty
+      # where it has none (windows/arm64, say), which the run then says: go list -race says
+      # which. Any other failure of go list stops the task with what it said, so a broken
+      # toolchain never drops the race detector. test-release and release-tests take the same.
+      RACE: &race
+        sh: |
+          if out="$(CGO_ENABLED=1 go list -race -f ok runtime 2>&1)"; then echo -race; exit 0; fi
+          case "$out" in *"-race is not supported on "*) ;; *) echo "$out" >&2; exit 1;; esac
     cmds:
       # pre-push's run and release's are one script, test-release's an alias of
       # this one, so the two are judged alike and keep what a failure leaves alike.
@@ -336,9 +347,7 @@ tasks:
       #
       # Both skip the test over 2 s that checks release's own input, which runs in
       # release alone (release-tests). test also skips the tests
-      # over 1 s that guard no fail-open: TestWarmBuildsAndRunsNothing, and
-      # TestThePushTiersWallTimeIsOnlyAHangGuard, whose fail-open break (hatch handed
-      # a command that runs no member) also turns TestTheBudgetHoldsEachTier red here.
+      # over 1 s that guard no fail-open: TestWarmBuildsAndRunsNothing.
       # A second was once skipped too, the failed member's kept output, which is now
       # TestATestMemberIsJudgedByHatchTests: it holds that a skip or a run with no
       # test is red, a fail-open guard, so pre-push runs it. The skip is named here,
@@ -353,6 +362,13 @@ tasks:
       # test that hangs is reported by go test, with every goroutine's stack, before
       # hatch or task kills the run. hatch tests runs go test -json and is red on a
       # failed test, a skipped one, named in its line, or a run with no test.
+      # Each tier's limits are its own: pre-push's go test 9m, hatch 9m30s and the task
+      # test's 10m; release's 18m, 18m30s and test-release's 20m, as release runs every
+      # test again with -race and no cache, and a cold hosted macOS runner was still
+      # building the module for each system in the tests that run hatch at 9m30s, with
+      # nothing hung (release-tier run 46587347625). TIER picks the two in the script, and
+      # go-task takes no template in a timeout:, so each task holds its own.
+      # TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang holds the six.
       #
       # hatch's stdout (go test's json on a red, and its verdict line last) and its
       # stderr go beside the tree, in the git-ignored build/, named by task's pid and
@@ -381,9 +397,19 @@ tasks:
       # until every goroutine is blocked before the binary exits. release keeps it: its
       # test-release runs every test again with the pause, so a race only the pause shows is
       # still red before a tag. A binary that found a race exits 66 in both.
+      #
+      # peer's tests of a second account (peer/secondaccount_windows_test.go) run as a second
+      # local account, named by TESTENV_OTHER_ACCOUNT, and are red where it is unset, as they
+      # skip nothing. On Windows with it unset, both tiers leave the three out by name, in the
+      # skip, and say so with the names; under GitHub Actions the tier is red instead, before
+      # any test runs, as every Windows job there makes the account first, so no CI job passes
+      # with them left out. TestTheSecondAccountTestsAreLeftOutOffCIAlone holds both, and the
+      # names to the file's own.
       - cmd: &test-run |
           {{if eq .TIER "release"}}flags='-count=1 -shuffle=on'; skip='^TestTheVersionCheckRefusesAnythingButOneTag$'; race=''{{else if eq .TIER "pre-push"}}flags=''; skip='^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing)$'; race='atexit_sleep_ms=0'{{else}}echo "test: TIER is '{{.TIER}}', and wants pre-push or release" >&2; exit 1{{end}}
           if [ -n "$race" ]; then GORACE="${GORACE:+$GORACE }$race"; export GORACE; fi
+          {{if not .RACE}}echo "test: without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says"{{end}}
+          {{if eq OS "windows"}}if [ -z "${TESTENV_OTHER_ACCOUNT:-}" ]; then other='TestASecondAccountThePipeDoesNotListIsRefusedAtTheDial|TestPeerOfAPipeIsASecondAccountsSIDBeforeAByteIsRead|TestPeerOfTheDiallingSideIsASecondAccountThatOwnsThePipe'; if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "test: TESTENV_OTHER_ACCOUNT is unset under GitHub Actions, where every Windows job makes the second account that peer's tests of one run as; none is left out there" >&2; exit 1; fi; echo "test: no second account here (TESTENV_OTHER_ACCOUNT is unset), so peer's tests that run as one are left out by name: $other"; skip="$skip|^($other)\$"; fi{{end}}
           {{if or (eq .TIER "release") (eq OS "windows")}}through=testexec{{else}}through=''{{end}}
           mkdir -p "{{toSlash .ROOT_DIR}}/build"
           run="{{toSlash .ROOT_DIR}}/build/test-$$-{{now | date "20060102T150405.000000000"}}"
@@ -395,14 +421,17 @@ tasks:
             set -- -exec "'$run.testexec{{exeExt}}'"
             exits=", each test binary's start and end in $run.exits"
           fi
-          CGO_ENABLED=1 GO_SOCKET_TEST_EXITS="$run.exits" {{.HATCH}} tests --timeout 9m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red -race "$@" $flags -timeout=9m -skip "$skip" ./... >"$run.out" 2>"$run.err" || code=$?
+          CGO_ENABLED=1 GO_SOCKET_TEST_EXITS="$run.exits" {{.HATCH}} tests --timeout {{if eq .TIER "release"}}18m30s{{else}}9m30s{{end}} --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} "$@" $flags -timeout={{if eq .TIER "release"}}18m{{else}}9m{{end}} -skip "$skip" ./... >"$run.out" 2>"$run.err" || code=$?
           if [ -n "$through" ]; then
             rm -f "$run.testexec{{exeExt}}"
             if [ -e "$run.testexec{{exeExt}}" ]; then echo "test: $run.testexec{{exeExt}} is still there after rm -f; on Windows something may hold it open" >&2; fi
           fi
           cat "$run.err"
           if [ "$code" -ne 0 ]; then
-            grep '"Action":"fail"' "$run.out" || true
+            # What made it red, by name: internal/cmd/testred reads the kept json for each
+            # failed test, test that never ended, failed package and build, with its output.
+            CGO_ENABLED=0 go run ./internal/cmd/testred "$run.out" || echo "test: internal/cmd/testred could not read $run.out" >&2
+            if [ -s "$run.exits" ]; then echo "test: each test binary's start and end, from $run.exits:"; cat "$run.exits"; fi
             tail -n 1 "$run.out"
             if [ -s "$run.out" ]; then out="kept"; else out="empty"; fi
             echo "test: hatch tests exited $code; go test's json and the verdict are $out in $run.out, the stderr in $run.err$exits"
@@ -417,15 +446,20 @@ tasks:
     desc: "test as release runs it: every race test but release-tests' one, each run again (-count=1), in shuffled order."
     vars:
       TIER: release
+      RACE: *race
     cmds:
       - cmd: *test-run
-        timeout: 10m
+        timeout: 20m
 
   release-tests:
     internal: true
-    desc: The race test that pre-push leaves to release, alone, judged by hatch tests.
+    desc: The race test that pre-push leaves to release, alone, judged by hatch tests, with -race where Go has a race detector, as test's RACE says.
+    vars:
+      RACE: *race
     cmds:
-      - cmd: CGO_ENABLED=1 {{.HATCH}} tests --timeout 9m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red -race -count=1 -timeout=9m -run '^TestTheVersionCheckRefusesAnythingButOneTag$' .
+      - cmd: |
+          {{if not .RACE}}echo "release-tests: without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says"{{end}}
+          CGO_ENABLED=1 {{.HATCH}} tests --timeout 9m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -count=1 -timeout=9m -run '^TestTheVersionCheckRefusesAnythingButOneTag$' .
         timeout: 10m
 
   lint:
@@ -434,13 +468,13 @@ tasks:
     generates: [.task/pass/lint]
     cmds:
       - rm -f .task/pass/lint
-      - cmd: '{{.LINT}} config verify'
-        timeout: 2m
+      - cmd: &lint-verify '{{.LINT}} config verify'
+        timeout: 10m
       # go tool -n builds the linter for this system and prints where it is;
       # GOOS and GOARCH then reach only the runs, each of which lints the files
       # of its system. --allow-parallel-runners lets the runs, and another
       # clone's, share the linter's cache instead of refusing.
-      - cmd: |
+      - cmd: &lint-run |
           bin="$({{.LINT_BUILT}})" || exit 1
           pids=""
           for sys in {{.SYSTEMS}}; do
@@ -452,6 +486,21 @@ tasks:
           exit $bad
         timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/lint
+
+  # lint-release is lint as release runs it: the same two commands, each with 20 minutes. Release
+  # runs lint beside every race test again, and on a cold three-core hosted macOS runner lint's
+  # 10 minutes fell with nothing hung (release-tier run 46593014979, its tests green). CI's
+  # lint keeps 10 minutes. go-task takes no template in a timeout:, so each task holds its own.
+  # Release removes every stamp first and skips no member, so it names no sources: and no stamp.
+  # TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang holds both and which tier runs each.
+  lint-release:
+    internal: true
+    desc: "lint as release runs it: the same commands, each with 20 minutes."
+    cmds:
+      - cmd: *lint-verify
+        timeout: 20m
+      - cmd: *lint-run
+        timeout: 20m
 
   # api holds the exported surface three ways, with
   # apidiff (tools/apidiff.mod) for darwin, linux and windows, from export data it writes
@@ -578,7 +627,7 @@ tasks:
             done < api/marks.txt
           fi
           done_ $bad
-        timeout: 2m
+        timeout: 10m
 
   # The ceiling is internal/cmd/measure's Ceiling, set by measure and moved
   # only by what a pull request measures; release prints the count for the release notes.
@@ -586,13 +635,13 @@ tasks:
     desc: Print the non-test Go lines outside internal/, testdata and dot folders, as wc -l counts them, and fail above the ceiling.
     cmds:
       - cmd: go run ./internal/cmd/measure size
-        timeout: 2m
+        timeout: 10m
 
   verify:
     desc: The module graph's downloads are what go.sum pins.
     cmds:
       - cmd: go mod verify
-        timeout: 2m
+        timeout: 10m
 
   # gitleaks git passes, having scanned 0 commits, where git reads no history:
   # a tree taken from a tarball, or a .git it may not read. So secrets asks git
@@ -730,7 +779,7 @@ tasks:
             exit 1
           }
           {{.GORELEASE}} -version="$VERSION"
-        timeout: 5m
+        timeout: 10m
 
   changelog:
     desc: "CHANGELOG.md is what changie merge writes, and VERSION has its notes: .changes/<version>.md, or what changie batch would make of the unreleased entries."
@@ -748,4 +797,4 @@ tasks:
             echo "the notes of $v: .changes/$v.md"; exit 0
           fi
           {{.CHANGIE}} batch "$v" --dry-run
-        timeout: 2m
+        timeout: 10m

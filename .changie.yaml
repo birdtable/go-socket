@@ -6,15 +6,18 @@ versionExt: md
 versionFormat: '## {{.Version}} - {{.Time.Format "2006-01-02"}}'
 kindFormat: '### {{.Kind}}'
 changeFormat: '* {{.Body}}'
+# The levels are v0's (the README: the API may change between minor versions): a changed or
+# removed API is minor, anything else patch, so changie next auto gives the tag's number.
+# Whether a release breaks the API is the api task's say (api/breaks/<tag>.txt), not these levels'.
 kinds:
     - label: Added
-      auto: minor
+      auto: patch
     - label: Changed
-      auto: major
-    - label: Deprecated
       auto: minor
+    - label: Deprecated
+      auto: patch
     - label: Removed
-      auto: major
+      auto: minor
     - label: Fixed
       auto: patch
     - label: Security

@@ -35,6 +35,15 @@ configures every span too: `ctx`'s deadline, `Grace`, `ReadHeaderTimeout`, `Keep
 nothing gives either a default: the caller names it. A pipe's name off Windows, and a path on
 Windows, is refused with `ErrPipeName`, and nothing is made.
 
+`LoopbackOnly()` makes a TCP address this machine's alone: the host must be a loopback IP, or
+`localhost` (in upper or lower case, with a trailing dot) with every answer loopback. `localhost`
+is looked up once, under `ctx`, and the listener is bound to the IP that was checked, the first
+IPv4 answer or else the first. Any other name is refused before a lookup, as is any other IP, a
+`localhost` answer that is not loopback, and an address with no host; the error wraps
+`ErrNotLoopback`, and nothing is bound. It limits where a connection comes from, not which
+account or page sent it, so a server for a browser still checks `Host`. For a socket's path or a
+pipe's name it changes nothing.
+
 `Local(folder, name)` gives that address for a name the program picks, so it needn't choose a
 form by system. On Unix it's `name` in `folder`, made absolute, and refused with `Listen`'s own
 error when it's too long for a socket's address, its private name included. On Windows it's
@@ -233,8 +242,12 @@ On Windows, `Listen(ctx, name)` serves a go-winio named pipe in place of a Unix 
 
 ## Every span is the program's
 
-`listen` waits no span of its own: each is the caller's, and one at zero is refused by its name
-before anything is made or served.
+`listen` waits no span of its own: each is the caller's, and each span in the table below at zero
+or below is refused by its name before anything is made or served. Two limits of `Options` are
+optional: `ReadTimeout` and `MaxHeaderBytes` at zero keep net/http's own behaviour (no read
+timeout, a header limit of 1 MiB), and below zero are refused by name. `MaxHeaderBytes` is
+`http.Server`'s limit, request line included: net/http reads up to 4096 bytes more before it
+answers 431.
 
 | span | given by | refused |
 |---|---|---|

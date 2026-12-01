@@ -313,14 +313,17 @@ func TestTheVersionCheckRefusesAnythingButOneTag(t *testing.T) {
 // test-release's: the copy's test takes TIER release, which test-release sets, as test-release is
 // internal and no caller runs it alone. Each but the pass is red: the run names hatch's exit and
 // the files it kept under build/, and the json kept ends in hatch's verdict, red
-// for the reason the row has. Where the run goes through internal/cmd/testexec, in release and on
+// for the reason the row has, and the run's own output names what made it red, by
+// internal/cmd/testred: the failed test and its message, or that the stream names none. Where
+// the run goes through internal/cmd/testexec, in release and on
 // Windows, it keeps an exits file too (keptExits); elsewhere pre-push runs without testexec, which
 // would cost it go test's cache, and keeps the json and the stderr alone. The pass leaves build/
 // with no file, the built testexec included.
 //
 // What it costs when this fails: a tier passes on a skipped test, or on none, as go test does;
 // or a pre-push that fails in its test member leaves nothing to say why, as two of ten Windows
-// tiers did, or a pass leaves a file a run a day.
+// tiers did, or a red release-tier job names no test, as go-socket's run 46583124322 did on
+// windows-11-arm and macos-latest; or a pass leaves a file a run a day.
 func TestATestMemberIsJudgedByHatchTests(t *testing.T) {
 	t.Parallel()
 	bin := taskBin(t)
@@ -357,6 +360,8 @@ func TestATestMemberIsJudgedByHatchTests(t *testing.T) {
 					filepath.Join("tools", "hatch.sum"),
 					filepath.Join("internal", "cmd", "testexec", "main.go"),
 					filepath.Join("internal", "cmd", "testexec", "run.go"),
+					filepath.Join("internal", "cmd", "testred", "main.go"),
+					filepath.Join("internal", "cmd", "testred", "run.go"),
 				} {
 					if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700); err != nil {
 						t.Fatal(err)
@@ -416,6 +421,16 @@ func keptRed(t *testing.T, dir string, out []byte, err error, verdict string, th
 	if failed && (!bytes.Contains(json, []byte(`"Action":"fail"`)) || !bytes.Contains(json, []byte("the fuser is cold"))) {
 		t.Fatalf("the json kept holds no fail of go test's:\n%s", json)
 	}
+	said := `(?m)^testred: the stream names no failed test, no test that never ended, no failed package and no failed build\r?$`
+	if failed {
+		said = `(?m)^testred: FAIL example\.invalid/kiosk TestPress\r?\n(?:    .*\r?\n)*?    .*the fuser is cold\r?$`
+	}
+	if !regexp.MustCompile(said).Match(out) {
+		t.Fatalf("the red run does not name what made it red, %s:\n%s", said, out)
+	}
+	if exits := bytes.Contains(out, []byte("test: each test binary's start and end, from ")); exits != through {
+		t.Fatalf("the red run prints the exits file: %v, and wants %v, as it goes through testexec:\n%s", exits, through, out)
+	}
 	if rel, err := filepath.Rel(filepath.Join(dir, "build"), filepath.FromSlash(string(m[1]))); err != nil || strings.Contains(rel, string(filepath.Separator)) || strings.HasPrefix(rel, "..") {
 		t.Fatalf("the json is kept at %s, and want it in build/", m[1])
 	}
@@ -474,6 +489,68 @@ func TestTheReleaseTestIsSkippedInPrePushAndRunInRelease(t *testing.T) {
 	if strings.Contains(taskBlock(t, file, "pre-push"), "release-tests") {
 		t.Errorf("pre-push runs release-tests:\n%s", taskBlock(t, file, "pre-push"))
 	}
+}
+
+// TestTheRaceTestsRaceWhereGoHasARaceDetector holds the race flag of test, test-release and
+// release-tests, the three runs of hatch tests, to Go's own answer, from go-task's dry run of
+// test and release, which runs nothing: for a system with a race detector, linux/amd64, each run
+// has -race and none says it runs without; for one with none, windows/arm64 and freebsd/arm64, no
+// run has -race and each says it runs without, and why; and go list failing for any other
+// reason, a bad GOFLAGS here, stops the run with what go said, never dropping -race. That run
+// is for linux/amd64, which has a race detector: for a system with none, go list says so before
+// it reads GOFLAGS, and the run rightly goes on without -race (on windows-11-arm, CI run
+// 46577975653).
+//
+// What it costs when this fails: release goes red at every run on windows-11-arm, where go test
+// refuses -race, and every tag's release-tier run with it; a run without the race detector says
+// nothing of it; or a broken toolchain drops the race detector on a system that has one.
+func TestTheRaceTestsRaceWhereGoHasARaceDetector(t *testing.T) {
+	t.Parallel()
+	bin := taskBin(t)
+	const without = `without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says`
+	hatchTests := regexp.MustCompile(`(?m)^.*hatch tests --timeout .*$`)
+	for _, c := range []struct {
+		env  []string
+		race bool
+	}{
+		{[]string{"GOOS=linux", "GOARCH=amd64"}, true},
+		{[]string{"GOOS=windows", "GOARCH=arm64"}, false},
+		{[]string{"GOOS=freebsd", "GOARCH=arm64"}, false},
+	} {
+		t.Run(strings.Join(c.env, " "), func(t *testing.T) {
+			t.Parallel()
+			cmd := goTask(t, bin, "--dry", "test", "release", "VERSION=v0.1.1")
+			isolate(cmd)
+			cmd.Env = append(cmd.Env, c.env...)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("task --dry test release: %v:\n%s", err, out)
+			}
+			runs := hatchTests.FindAllString(string(out), -1)
+			if len(runs) != 3 {
+				t.Fatalf("task --dry test release ran hatch tests %d times, and wants 3, test's, test-release's and release-tests':\n%s", len(runs), out)
+			}
+			for _, run := range runs {
+				if has := slices.Contains(strings.Fields(run), "-race"); has != c.race {
+					t.Errorf("hatch tests runs with -race: %v, and wants %v: %s", has, c.race, run)
+				}
+			}
+			n := strings.Count(string(out), without)
+			if want := map[bool]int{true: 0, false: 3}[c.race]; n != want {
+				t.Errorf("%d runs say %q, and want %d:\n%s", n, without, want, out)
+			}
+		})
+	}
+	t.Run("GOFLAGS=-mod=bogus", func(t *testing.T) {
+		t.Parallel()
+		cmd := goTask(t, bin, "--dry", "test")
+		isolate(cmd)
+		cmd.Env = append(cmd.Env, "GOOS=linux", "GOARCH=amd64", "GOFLAGS=-mod=bogus")
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "-mod=bogus") {
+			t.Errorf("task --dry test with go list failing: %v, and did not stop with go's line:\n%s", err, out)
+		}
+	})
 }
 
 // exportsRace is the line of each tier's test run that adds its race to GORACE, and the only line
@@ -853,6 +930,25 @@ func TestTheBudgetHoldsEachTier(t *testing.T) {
 				t.Fatalf("task %s: said the load's line, which no failure says:\n%s", strings.Join(c.args, " "), out)
 			case c.want == within("release") && bytes.Contains(out, []byte("forgives it")):
 				t.Fatalf("task %s: within its budget, and said a relief's line:\n%s", strings.Join(c.args, " "), out)
+			}
+		})
+	}
+
+	// A hosted runner (GITHUB_ACTIONS set) has no budget on any host, the one the budgets name
+	// included: the time is printed and the tier passes whatever it took, as gate/budgets.yaml says.
+	for _, c := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"release 1000 s ago on a hosted runner", end("release", 1000, ""), `(?m)^release took [0-9]+ s; no budget for this kind of host \([a-z0-9]+-[a-z0-9]+\), so none applies\r?$`},
+		{"pre-commit 1000 s ago at load 1 on a hosted runner", end("pre-commit", 1000, "1"), `(?m)^pre-commit took [0-9]+ s; no budget for this kind of host \([a-z0-9]+-[a-z0-9]+\), so none applies\r?$`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			out, err := r.run(t, r.folder(t, r.here), c.args, "GITHUB_ACTIONS=true")
+			if err != nil || !regexp.MustCompile(c.want).Match(out) {
+				t.Fatalf("task %s with GITHUB_ACTIONS set: %v, and want it to pass saying no budget applies:\n%s", strings.Join(c.args, " "), err, out)
 			}
 		})
 	}
@@ -1308,7 +1404,8 @@ func TestTheAPIGateRunsInCIAndRelease(t *testing.T) {
 
 // TestCIRunsOnAllThreeSystemsForAPullRequest holds .github/workflows/test.yml to one os matrix of
 // Linux, Windows and macOS with no switch on the event: a pull request lands on a green run of all
-// three, and the pre-push hook runs no test of its own.
+// three, and the pre-push hook runs no test of its own. workflows_test.go holds the matrix's
+// runners, by the README's table.
 //
 // What it costs when this fails: a pull request lands with no run on macOS, or on a run of the
 // push alone, where nothing but the leak tier ran before it.
@@ -1322,8 +1419,10 @@ func TestCIRunsOnAllThreeSystemsForAPullRequest(t *testing.T) {
 	if !strings.Contains(file, "\n  pull_request:\n") {
 		t.Errorf("test.yml does not run on pull_request")
 	}
-	if !strings.Contains(file, "os: [ubuntu-latest, windows-latest, macos-latest]") {
-		t.Errorf("test.yml's os matrix is not ubuntu, windows and macos alone")
+	for _, runner := range []string{"ubuntu-latest", "windows-latest", "macos-latest"} {
+		if !regexp.MustCompile(`(?m)^        os: \[[^\]]*\b` + regexp.QuoteMeta(runner) + `\b`).MatchString(file) {
+			t.Errorf("test.yml's os matrix does not hold %s", runner)
+		}
 	}
 	for line := range strings.Lines(file) {
 		if code, _, _ := strings.Cut(line, "#"); strings.Contains(code, "github.event_name") {
@@ -1364,7 +1463,8 @@ func ciJobs(t *testing.T) map[string]string {
 }
 
 // TestCIRunsTheTestsAloneInOneMacOSJob holds test.yml to one job that names macOS, whose steps are
-// the checkout, Go, the module download, go test with -race and its counts, and nothing else:
+// the checkout, Go, the module download, go test with -race and its counts, and nothing else but
+// the two steps of Windows's second account, each on Windows alone:
 // birdtable's org has a few macOS runners at once, shared by every repository, and only the
 // tests need a Mac. The checks job reads darwin's build by GOOS on Linux.
 //
@@ -1392,6 +1492,8 @@ func TestCIRunsTheTestsAloneInOneMacOSJob(t *testing.T) {
 		"      - name: go mod download\n",
 		"      - name: go test\n",
 		"      - name: test counts\n",
+		"      - name: make the second account\n        if: runner.os == 'Windows'\n",
+		"      - name: delete the second account\n        if: always() && runner.os == 'Windows'\n",
 	}
 	race := false
 	for step := range strings.SplitSeq(steps, "\n      - ") {
@@ -1400,7 +1502,7 @@ func TestCIRunsTheTestsAloneInOneMacOSJob(t *testing.T) {
 			t.Errorf("test.yml's macOS job %s runs a step that is not the tests':\n%s", mac[0], step)
 		}
 		if strings.HasPrefix(step, "      - name: go test\n") {
-			race = strings.Contains(step, "go test -json $race ") && strings.Contains(step, "race=-race\n")
+			race = strings.Contains(step, "go test -json $race ") && strings.Contains(step, "race=-race; why=\n")
 		}
 	}
 	if !race {
@@ -1484,5 +1586,125 @@ func TestThePrePushHookRunsTheLeakTierUnderHatch(t *testing.T) {
 	}
 	if leak := taskBlock(t, string(taskfile), "leak"); !strings.Contains(leak, "{{.HATCH}} leak --names-list-env GRAGAS_NAMES_FILE") {
 		t.Errorf("the leak task does not run hatch leak with the names list's variable:\n%s", leak)
+	}
+}
+
+// TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang holds the timeout of each command of the
+// release members that build a tool, download modules or build for a system (tidy, systems, lint, api,
+// size, verify, gorelease, changelog) to 10 minutes or more, and test-release's and lint-release's to
+// 20 minutes or more.
+// A cold CI runner builds apidiff, gorelease and golangci-lint from nothing and downloads the module
+// graph, and a timeout of 2 minutes there failed api by speed (the first release-tier run); the Mac's
+// budget judges speed. test-release runs every race test again on a runner shared with every other
+// member, and 10 minutes cut it short on macOS (release-tier run 46536882398). lint-release is lint
+// with 20 minutes on each command, and release's members hold it and not lint: beside the race
+// tests, lint's 10 minutes fell on hosted macOS with nothing hung (release-tier run 46593014979).
+// CI's checks job runs lint, whose commands keep 10 minutes each; pre-push is the leak tier alone.
+//
+// It also holds each run of hatch tests to its own three limits, read from go-task's dry run of
+// test and release, which runs nothing, and its task's one timeout:. test runs go test at 9m and
+// hatch at 9m30s under its 10m, release-tests the same, and release's test-release 18m and 18m30s
+// under its 20m: at 9m30s a cold hosted macOS runner was still building the module for each system
+// in the tests that run hatch, with nothing hung (release-tier run 46587347625). In each, go test's
+// limit is under hatch's and hatch's under the task's, so a hang is reported by go test, with every
+// goroutine's stack, before either kills the run.
+//
+// What it costs when this fails: the release tier fails a member on a cold runner for being slow, and
+// a tag waits on a rerun, with nothing hung; a push waits 20 minutes on a hang; or hatch kills a hung
+// run before go test names the test.
+func TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	minutes := regexp.MustCompile(`timeout: (\d+)m`)
+	for _, row := range []struct {
+		task  string
+		least int
+	}{
+		{"tidy", 10}, {"systems", 10}, {"lint", 10}, {"api", 10}, {"size", 10}, {"verify", 10}, {"gorelease", 10}, {"changelog", 10},
+		{"test-release", 20}, {"lint-release", 20},
+	} {
+		block := taskBlock(t, string(raw), row.task)
+		found := minutes.FindAllStringSubmatch(block, -1)
+		if len(found) == 0 {
+			t.Errorf("%s has no timeout in minutes", row.task)
+		}
+		for _, m := range found {
+			if n, _ := strconv.Atoi(m[1]); n < row.least {
+				t.Errorf("%s has a timeout of %d minutes, and want %d or more: it guards a hang, not speed", row.task, n, row.least)
+			}
+		}
+	}
+
+	for _, c := range []struct {
+		task  string
+		limit string
+	}{{"lint", "10"}, {"lint-release", "20"}} {
+		var limits []string
+		for _, m := range minutes.FindAllStringSubmatch(taskBlock(t, string(raw), c.task), -1) {
+			limits = append(limits, m[1]+"m")
+		}
+		if !slices.Equal(limits, []string{c.limit + "m", c.limit + "m"}) {
+			t.Errorf("%s's commands have the timeouts %v, and want two, each %sm", c.task, limits, c.limit)
+		}
+	}
+	if ci, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml")); err != nil {
+		t.Error(err)
+	} else if !strings.Contains(string(ci), "task --force lint\n") || strings.Contains(string(ci), "lint-release") {
+		t.Errorf("CI's test workflow runs lint-release, or not lint:\n%s", ci)
+	}
+	if release := taskBlock(t, string(raw), "release-members"); !strings.Contains(release, "\n      - lint-release\n") || strings.Contains(release, "\n      - lint\n") {
+		t.Errorf("release's members hold lint, or not lint-release:\n%s", release)
+	}
+
+	cmd := toolTask(t.Context(), "--dry", "test", "release", "VERSION=v0.1.1")
+	isolate(cmd)
+	out, err := toolOutput(cmd)
+	if err != nil {
+		t.Fatalf("task --dry test release: %v:\n%s", err, out)
+	}
+	text := strings.ReplaceAll(string(out), "\r\n", "\n")
+	// Each command go-task prints starts with its task's name; a script's lines follow it.
+	starts := regexp.MustCompile(`(?m)^task: \[([a-z-]+)\] `).FindAllStringSubmatchIndex(text, -1)
+	hatchLimit := regexp.MustCompile(`hatch tests --timeout (\S+) `)
+	goLimit := regexp.MustCompile(` -timeout=(\S+) `)
+	runs := map[string][][2]string{} // each task's runs of hatch tests: go test's -timeout and hatch's --timeout
+	for i, s := range starts {
+		end := len(text)
+		if i+1 < len(starts) {
+			end = starts[i+1][0]
+		}
+		for line := range strings.Lines(text[s[0]:end]) {
+			if !strings.Contains(line, "hatch tests --timeout") {
+				continue
+			}
+			h, g := hatchLimit.FindStringSubmatch(line), goLimit.FindStringSubmatch(line)
+			if h == nil || g == nil {
+				t.Fatalf("task %s runs hatch tests with no --timeout or no -timeout= the test reads: %s", text[s[2]:s[3]], line)
+			}
+			runs[text[s[2]:s[3]]] = append(runs[text[s[2]:s[3]]], [2]string{g[1], h[1]})
+		}
+	}
+	for _, c := range []struct{ task, goT, hatchT, taskT string }{
+		{"test", "9m", "9m30s", "10m"},
+		{"release-tests", "9m", "9m30s", "10m"},
+		{"test-release", "18m", "18m30s", "20m"},
+	} {
+		got := runs[c.task]
+		if len(got) != 1 {
+			t.Errorf("task --dry test release runs hatch tests %d times in %s, and want once:\n%s", len(got), c.task, out)
+			continue
+		}
+		found := minutes.FindAllStringSubmatch(taskBlock(t, string(raw), c.task), -1)
+		if len(found) != 1 {
+			t.Errorf("%s has %d timeouts in minutes, and want one, over its run of hatch tests", c.task, len(found))
+			continue
+		}
+		have := [3]string{got[0][0], got[0][1], found[0][1] + "m"}
+		if want := [3]string{c.goT, c.hatchT, c.taskT}; have != want {
+			t.Errorf("%s runs go test with -timeout=%s, hatch with --timeout %s and has the timeout: %s, and want %s, %s and %s, each under the next", c.task, have[0], have[1], have[2], want[0], want[1], want[2])
+		}
 	}
 }
