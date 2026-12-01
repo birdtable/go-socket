@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unsafe"
@@ -31,10 +32,16 @@ const (
 	childReadyVar = "GO_SOCKET_PEER_SECOND_ACCOUNT_READY"
 	// childSIDVar is the SID the listening child lists: the account the parent runs as.
 	childSIDVar = "GO_SOCKET_PEER_SECOND_ACCOUNT_SID"
-	// childSaidVar is the file the child writes why it failed to, which only it and the parent
-	// may write.
+	// childSaidVar is the file the child writes how far it got to, a line a step, and why it
+	// failed, which only it and the parent may write.
 	childSaidVar = "GO_SOCKET_PEER_SECOND_ACCOUNT_SAID"
 )
+
+// childBound is how long a test waits on its child before it fails, naming what it waited for
+// and what the child wrote, and ends the child: a bound on a hang, past the child's own minute
+// (secondAccountChild), and no claim of how fast a child is. Run 46611101615 waited on two
+// children for go test's whole -timeout on each Windows runner, which named nothing of theirs.
+const childBound = 3 * time.Minute
 
 // The child's modes.
 const (
@@ -64,6 +71,11 @@ const (
 // test file alone: no file the package builds starts a process as another account.
 var createProcessWithLogon = windows.NewLazySystemDLL("advapi32.dll").NewProc("CreateProcessWithLogonW") //nolint:gochecknoglobals // arch.ports.12: a proc is loaded once, as x/sys keeps its own
 
+// logonStarts makes the tests' CreateProcessWithLogonW calls one at a time: with the three tests
+// in parallel, Windows' secondary logon service refused one call with ERROR_SERVICE_ALREADY_RUNNING
+// ("An instance of the service is already running", run 46611101615 on windows-latest).
+var logonStarts sync.Mutex //nolint:gochecknoglobals // the calls of one test process share one service, so one lock
+
 // secondAccountChild is the child a second-account test started, when start, the environment the
 // process started in, names a mode in childModeVar: it does what the mode says and ends Main with
 // the code that says what it saw, before any test runs or any environment is made. In every other
@@ -78,57 +90,82 @@ func secondAccountChild(start []string) (code int, done bool, err error) {
 	if !ok {
 		return 0, false, nil
 	}
+	said := env[childSaidVar]
+	step := func(line string) { _ = note(said, line) }
+	step("started as the child, in mode " + mode)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	switch mode {
 	case dialMode:
-		code, err = childDial(ctx, env[childPipeVar])
+		code, err = childDial(ctx, env[childPipeVar], step)
 	case listenMode:
-		code, err = childListen(ctx, env[childPipeVar], env[childReadyVar], env[childSIDVar])
+		code, err = childListen(ctx, env[childPipeVar], env[childReadyVar], env[childSIDVar], step)
 	default:
 		err = fmt.Errorf("%s is %q, and wants %s or %s", childModeVar, mode, dialMode, listenMode)
 	}
 	if err != nil {
-		if werr := os.WriteFile(env[childSaidVar], []byte(err.Error()), 0o600); werr != nil {
+		if werr := note(said, "failed: "+err.Error()); werr != nil {
 			return childMute, true, nil
 		}
 		return childFailed, true, nil
 	}
+	step(fmt.Sprintf("ending with %d", code))
 	return code, true, nil
 }
 
+// note adds line to the end of the child's file at path.
+func note(path, line string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(line + "\n"); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
 // childDial is dialMode: childRefused when DialPipe is refused with ERROR_ACCESS_DENIED, and
-// childServed once a pipe it reached is closed at the other end. It writes nothing.
-func childDial(ctx context.Context, name string) (int, error) {
+// childServed once a pipe it reached is closed at the other end. It writes nothing to the pipe,
+// and each step to step.
+func childDial(ctx context.Context, name string, step func(string)) (int, error) {
+	step("dialling " + name)
 	c, err := DialPipe(ctx, name)
 	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		step("refused at the dial")
 		return childRefused, nil
 	}
 	if err != nil {
 		return 0, fmt.Errorf("DialPipe %s: %w", name, err)
 	}
 	defer c.Close()
+	step("dialled; reading until the other end closes")
 	_, _ = io.Copy(io.Discard, c)
 	return childServed, nil
 }
 
-// childListen is listenMode.
-func childListen(ctx context.Context, name, ready, first string) (int, error) {
+// childListen is listenMode, writing each step to step.
+func childListen(ctx context.Context, name, ready, first string, step func(string)) (int, error) {
+	step("listening on " + name)
 	l, err := ListenPipe(name, first)
 	if err != nil {
 		return 0, fmt.Errorf("ListenPipe %s: %w", name, err)
 	}
 	defer l.Close()
+	step("dialling " + ready + " to say the pipe is up")
 	r, err := DialPipe(ctx, ready)
 	if err != nil {
 		return 0, fmt.Errorf("DialPipe %s, to say the pipe is up: %w", ready, err)
 	}
 	defer r.Close()
+	step("accepting")
 	c, err := l.Accept()
 	if err != nil {
 		return 0, fmt.Errorf("Accept: %w", err)
 	}
 	defer c.Close()
+	step("accepted; reading PeerOf")
 	p, err := PeerOf(c)
 	if err != nil {
 		return 0, fmt.Errorf("PeerOf of the first account's dial: %w", err)
@@ -174,8 +211,38 @@ func secondAccountOf(t *testing.T) secondAccount {
 type child struct {
 	// ended has the child's exit code once it has ended.
 	ended <-chan uint32
-	// said is the file the child writes why it failed to.
+	// said is the file the child writes how far it got to, and why it failed.
 	said string
+	// late is closed childBound after the child started, at deadline: a test waits on the
+	// child no longer.
+	late     <-chan struct{}
+	deadline time.Time
+}
+
+// wait is the child's exit code once it ends, and fails the test, naming what it waited for
+// and what the child wrote, if its bound runs out first.
+func (c *child) wait(t *testing.T, what string) uint32 {
+	t.Helper()
+	select {
+	case code := <-c.ended:
+		return code
+	case <-c.late:
+		t.Fatal(c.stuck(what))
+		return 0
+	}
+}
+
+// stuck is why a test failed when the child's bound ran out while it waited for what.
+func (c *child) stuck(what string) string {
+	said, err := os.ReadFile(c.said)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("the second account's child was still running %v after it started, while the test waited for %s, and what it wrote cannot be read: %v", childBound, what, err)
+	case len(said) == 0:
+		return fmt.Sprintf("the second account's child was still running %v after it started, while the test waited for %s, and wrote nothing: it never reached its own code", childBound, what)
+	default:
+		return fmt.Sprintf("the second account's child was still running %v after it started, while the test waited for %s; it wrote:\n%s", childBound, what, said)
+	}
 }
 
 // startAs starts the test binary as a's child in mode, with vars (each NAME=value) in its
@@ -249,7 +316,10 @@ func startAs(t *testing.T, a secondAccount, mode string, vars ...string) *child 
 	si.Cb = uint32(unsafe.Sizeof(si))
 	var pi windows.ProcessInformation
 	const flags = windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_NO_WINDOW
-	if ok, _, err := createProcessWithLogon.Call(uintptr(unsafe.Pointer(user)), uintptr(unsafe.Pointer(domain)), uintptr(unsafe.Pointer(&pass[0])), 0, uintptr(unsafe.Pointer(app)), uintptr(unsafe.Pointer(&line[0])), flags, uintptr(unsafe.Pointer(&block[0])), uintptr(unsafe.Pointer(wd)), uintptr(unsafe.Pointer(&si)), uintptr(unsafe.Pointer(&pi))); ok&0xffffffff == 0 { //nolint:gosec // G103: a proc x/sys does not wrap takes its pointers as uintptr, as peer's own does
+	logonStarts.Lock()
+	ok, _, err := createProcessWithLogon.Call(uintptr(unsafe.Pointer(user)), uintptr(unsafe.Pointer(domain)), uintptr(unsafe.Pointer(&pass[0])), 0, uintptr(unsafe.Pointer(app)), uintptr(unsafe.Pointer(&line[0])), flags, uintptr(unsafe.Pointer(&block[0])), uintptr(unsafe.Pointer(wd)), uintptr(unsafe.Pointer(&si)), uintptr(unsafe.Pointer(&pi))) //nolint:gosec // G103: a proc x/sys does not wrap takes its pointers as uintptr, as peer's own does
+	logonStarts.Unlock()
+	if ok&0xffffffff == 0 {
 		t.Fatalf("CreateProcessWithLogonW as %s: %v", a.name, err)
 	}
 	_ = windows.CloseHandle(pi.Thread)
@@ -263,12 +333,15 @@ func startAs(t *testing.T, a secondAccount, mode string, vars ...string) *child 
 		}
 		ended <- code
 	}()
+	bound, cancel := context.WithTimeout(t.Context(), childBound)
+	deadline, _ := bound.Deadline()
 	t.Cleanup(func() {
+		cancel()
 		_ = windows.TerminateProcess(pi.Process, 1)
 		<-ended
 		_ = windows.CloseHandle(pi.Process)
 	})
-	return &child{ended: ended, said: said}
+	return &child{ended: ended, said: said, late: bound.Done(), deadline: deadline}
 }
 
 // result says what the child's exit code means, with what the child wrote where it failed.
@@ -283,7 +356,7 @@ func (c *child) result(code uint32) string {
 		if err != nil {
 			return fmt.Sprintf("failed, and what it said cannot be read: %v", err)
 		}
-		return fmt.Sprintf("failed: %s", said)
+		return fmt.Sprintf("failed; it wrote:\n%s", said)
 	case childMute:
 		return "failed, and could not write why"
 	case 0:
@@ -352,7 +425,9 @@ func TestASecondAccountThePipeDoesNotListIsRefusedAtTheDial(t *testing.T) {
 			_ = acc.c.Close()
 		}
 		t.Errorf("the listener accepted the second account's dial (%v), and the pipe lists only %s", acc.err, stranger)
-		<-c.ended
+		c.wait(t, "the child to end once its connection was closed")
+	case <-c.late:
+		t.Fatal(c.stuck("its dial to be refused or accepted"))
 	}
 	_ = l.Close()
 	if !took {
@@ -387,8 +462,10 @@ func TestPeerOfAPipeIsASecondAccountsSIDBeforeAByteIsRead(t *testing.T) {
 		if err != nil || p != (Peer{User: a.sid}) {
 			t.Errorf("PeerOf = %+v, %v, want the second account %s and no process", p, err, a.sid)
 		}
+	case <-c.late:
+		t.Fatal(c.stuck("the listener to accept its dial"))
 	}
-	if code := <-c.ended; code != childServed {
+	if code := c.wait(t, "the child to end once its connection was closed"); code != childServed {
 		t.Errorf("the second account's child %s, and want it served", c.result(code))
 	}
 }
@@ -416,8 +493,12 @@ func TestPeerOfTheDiallingSideIsASecondAccountThatOwnsThePipe(t *testing.T) {
 			t.Fatal(acc.err)
 		}
 		t.Cleanup(func() { _ = acc.c.Close() })
+	case <-c.late:
+		t.Fatal(c.stuck("its dial to say its pipe was up"))
 	}
-	client, err := DialPipe(t.Context(), name)
+	ctx, cancel := context.WithDeadline(t.Context(), c.deadline)
+	defer cancel()
+	client, err := DialPipe(ctx, name)
 	if err != nil {
 		t.Fatalf("DialPipe to the second account's pipe: %v", err)
 	}
@@ -426,7 +507,7 @@ func TestPeerOfTheDiallingSideIsASecondAccountThatOwnsThePipe(t *testing.T) {
 	if err != nil || p != (Peer{User: a.sid}) {
 		t.Errorf("PeerOf on the dialling side = %+v, %v, want the pipe's owner, the second account %s", p, err, a.sid)
 	}
-	if code := <-c.ended; code != childServed {
+	if code := c.wait(t, "the child to end once the test's connection was closed"); code != childServed {
 		t.Errorf("the second account's child %s, and want it served", c.result(code))
 	}
 }
