@@ -107,9 +107,12 @@ jobs:
           # Untimed, the cold build first: each package's test binary, built as the run below
           # builds it and run by nobody, so the time below is the tests', as a tier on a warm
           # machine spends it. A build that fails here fails go test below, which names it.
+          warm="an untimed build"
           if ! go test $race -c -o "$RUNNER_TEMP/warm/" ./... > "$RUNNER_TEMP/warm.log" 2>&1; then
             echo "the untimed build failed; go test below names why"
+            warm="a failed untimed build, so its time holds a cold build"
           fi
+          echo "$warm" > "$RUNNER_TEMP/warm.said"
           rc=0
           start=$SECONDS
           go test -json $race -shuffle=on -count=1 ./... > "$RUNNER_TEMP/test.json" || rc=$?
@@ -133,8 +136,8 @@ jobs:
           }
           "deleted the second account $name"
       # Counts the passed, failed and skipped tests and subtests, writes them to the job summary
-      # and the log with go test's time, each package's and the ten slowest tests', and fails if
-      # go test failed, any test failed or was skipped, or none passed.
+      # and the log with go test's time, each package's against the line and the ten slowest
+      # tests', and fails if go test failed, any test failed or was skipped, or none passed.
       # A red run is named by internal/cmd/testred, as the tiers name theirs: each failed test,
       # test that never ended (the one go test's -timeout stopped, whose panic names no test as
       # failed), failed package and failed build, with its output.
@@ -154,23 +157,32 @@ jobs:
           line="$line $skipped skipped, $race, -shuffle=on -count=1"
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
-          # The time go test took, each package's, and the ten slowest tests, subtests apart, so
-          # what spends a run's time is read from the run itself.
+          # The time go test took, each package's against the line, and the ten slowest tests,
+          # subtests apart, so what spends a run's time is read from the run itself. The line is
+          # 75% of the tier budget: 45 s of 60 s on Linux and Windows, and darwin's 15 s budget as
+          # it stands. Nothing fails on it yet: that step comes with the cuts.
+          cap=45; capped="75% of the 60 s budget"
+          if [ "$RUNNER_OS" = macOS ]; then cap=15; capped="darwin's budget as it stands"; fi
+          # Seconds to two places, and each package over or under the line.
+          two() { tr -d '\r' | awk -F'\t' -v OFS='\t' '{ $1 = sprintf("%.2f", $1); print }'; }
           {
             echo
             took=$(cat "$RUNNER_TEMP/test.seconds" 2>/dev/null || echo unread)
-            echo "go test took $took s, after an untimed build."
-            echo "The packages, slowest first, in seconds:"
+            warm=$(cat "$RUNNER_TEMP/warm.said" 2>/dev/null || echo "a build it did not report")
+            echo "go test took $took s, after $warm. The line is $cap s, $capped."
+            echo "The packages, slowest first, in seconds, against the line:"
             echo '```'
             jq -s -r '[.[] | select(.Test == null and (.Action == "pass" or .Action == "fail")
                 and .Elapsed != null)] | sort_by(-.Elapsed) | .[]
-                | "\(.Elapsed)\t\(.Action)\t\(.Package)"' "$j" | tr -d '\r'
+                | "\(.Elapsed)\t\(.Action)\t\(.Package)"' "$j" | two |
+              awk -F'\t' -v OFS='\t' -v cap="$cap" \
+                '{ print $1, ($1 > cap ? "over" : "under"), $2, $3 }'
             echo '```'
             echo "The ten slowest tests, subtests apart, in seconds:"
             echo '```'
             jq -s -r '[.[] | select(.Test != null and (.Test | contains("/") | not)
                 and (.Action == "pass" or .Action == "fail"))] | sort_by(-.Elapsed) | .[:10][]
-                | "\(.Elapsed)\t\(.Package)\t\(.Test)"' "$j" | tr -d '\r'
+                | "\(.Elapsed)\t\(.Package)\t\(.Test)"' "$j" | two
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           jq -j 'select(.Action == "build-output") | .Output' "$j"
