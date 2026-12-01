@@ -482,7 +482,10 @@ func TestTheReleaseTestIsSkippedInPrePushAndRunInRelease(t *testing.T) {
 // test and release, which runs nothing: for a system with a race detector, linux/amd64, each run
 // has -race and none says it runs without; for one with none, windows/arm64 and freebsd/arm64, no
 // run has -race and each says it runs without, and why; and go list failing for any other
-// reason, a bad GOFLAGS here, stops the run with what go said, never dropping -race.
+// reason, a bad GOFLAGS here, stops the run with what go said, never dropping -race. That run
+// is for linux/amd64, which has a race detector: for a system with none, go list says so before
+// it reads GOFLAGS, and the run rightly goes on without -race (on windows-11-arm, CI run
+// 46577975653).
 //
 // What it costs when this fails: release goes red at every run on windows-11-arm, where go test
 // refuses -race, and every tag's release-tier run with it; a run without the race detector says
@@ -528,7 +531,7 @@ func TestTheRaceTestsRaceWhereGoHasARaceDetector(t *testing.T) {
 		t.Parallel()
 		cmd := goTask(t, bin, "--dry", "test")
 		isolate(cmd)
-		cmd.Env = append(cmd.Env, "GOFLAGS=-mod=bogus")
+		cmd.Env = append(cmd.Env, "GOOS=linux", "GOARCH=amd64", "GOFLAGS=-mod=bogus")
 		out, err := cmd.CombinedOutput()
 		if err == nil || !strings.Contains(string(out), "-mod=bogus") {
 			t.Errorf("task --dry test with go list failing: %v, and did not stop with go's line:\n%s", err, out)
