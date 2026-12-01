@@ -385,6 +385,13 @@ tasks:
       # test that hangs is reported by go test, with every goroutine's stack, before
       # hatch or task kills the run. hatch tests runs go test -json and is red on a
       # failed test, a skipped one, named in its line, or a run with no test.
+      # Each tier's limits are its own: pre-push's go test 9m, hatch 9m30s and the task
+      # test's 10m; release's 18m, 18m30s and test-release's 20m, as release runs every
+      # test again with -race and no cache, and a cold hosted macOS runner was still
+      # building the module for each system in the tests that run hatch at 9m30s, with
+      # nothing hung (release-tier run 46587347625). TIER picks the two in the script, and
+      # go-task takes no template in a timeout:, so each task holds its own.
+      # TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang holds the six.
       #
       # hatch's stdout (go test's json on a red, and its verdict line last) and its
       # stderr go beside the tree, in the git-ignored build/, named by task's pid and
@@ -428,7 +435,7 @@ tasks:
             set -- -exec "'$run.testexec{{exeExt}}'"
             exits=", each test binary's start and end in $run.exits"
           fi
-          CGO_ENABLED=1 GO_SOCKET_TEST_EXITS="$run.exits" {{.HATCH}} tests --timeout 9m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} "$@" $flags -timeout=9m -skip "$skip" ./... >"$run.out" 2>"$run.err" || code=$?
+          CGO_ENABLED=1 GO_SOCKET_TEST_EXITS="$run.exits" {{.HATCH}} tests --timeout {{if eq .TIER "release"}}18m30s{{else}}9m30s{{end}} --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} "$@" $flags -timeout={{if eq .TIER "release"}}18m{{else}}9m{{end}} -skip "$skip" ./... >"$run.out" 2>"$run.err" || code=$?
           if [ -n "$through" ]; then
             rm -f "$run.testexec{{exeExt}}"
             if [ -e "$run.testexec{{exeExt}}" ]; then echo "test: $run.testexec{{exeExt}} is still there after rm -f; on Windows something may hold it open" >&2; fi

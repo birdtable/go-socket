@@ -1678,14 +1678,24 @@ func TestTheAPIGateRunsInPrePushAndRelease(t *testing.T) {
 // budget judges speed. test-release runs every race test again on a runner shared with every other
 // member, and 10 minutes cut it short on macOS (release-tier run 46536882398).
 //
+// It also holds each run of hatch tests to its own three limits, read from go-task's dry run of the
+// two tiers, which runs nothing, and its task's one timeout:. pre-push's test runs go test at 9m and
+// hatch at 9m30s under its 10m, release-tests the same, and release's test-release 18m and 18m30s
+// under its 20m: at 9m30s a cold hosted macOS runner was still building the module for each system
+// in the tests that run hatch, with nothing hung (release-tier run 46587347625). In each, go test's
+// limit is under hatch's and hatch's under the task's, so a hang is reported by go test, with every
+// goroutine's stack, before either kills the run.
+//
 // What it costs when this fails: the release tier fails a member on a cold runner for being slow, and
-// a tag waits on a rerun, with nothing hung.
+// a tag waits on a rerun, with nothing hung; a push waits 20 minutes on a hang; or hatch kills a hung
+// run before go test names the test.
 func TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("Taskfile.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
+	minutes := regexp.MustCompile(`timeout: (\d+)m`)
 	for _, row := range []struct {
 		task  string
 		least int
@@ -1694,7 +1704,7 @@ func TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang(t *testing.T) {
 		{"test-release", 20},
 	} {
 		block := taskBlock(t, string(raw), row.task)
-		found := regexp.MustCompile(`timeout: (\d+)m`).FindAllStringSubmatch(block, -1)
+		found := minutes.FindAllStringSubmatch(block, -1)
 		if len(found) == 0 {
 			t.Errorf("%s has no timeout in minutes", row.task)
 		}
@@ -1702,6 +1712,55 @@ func TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang(t *testing.T) {
 			if n, _ := strconv.Atoi(m[1]); n < row.least {
 				t.Errorf("%s has a timeout of %d minutes, and want %d or more: it guards a hang, not speed", row.task, n, row.least)
 			}
+		}
+	}
+
+	cmd := toolTask(t.Context(), "--dry", "pre-push-members", "release", "VERSION=v0.1.1")
+	isolate(cmd)
+	out, err := toolOutput(cmd)
+	if err != nil {
+		t.Fatalf("task --dry pre-push-members release: %v:\n%s", err, out)
+	}
+	text := strings.ReplaceAll(string(out), "\r\n", "\n")
+	// Each command go-task prints starts with its task's name; a script's lines follow it.
+	starts := regexp.MustCompile(`(?m)^task: \[([a-z-]+)\] `).FindAllStringSubmatchIndex(text, -1)
+	hatchLimit := regexp.MustCompile(`hatch tests --timeout (\S+) `)
+	goLimit := regexp.MustCompile(` -timeout=(\S+) `)
+	runs := map[string][][2]string{} // each task's runs of hatch tests: go test's -timeout and hatch's --timeout
+	for i, s := range starts {
+		end := len(text)
+		if i+1 < len(starts) {
+			end = starts[i+1][0]
+		}
+		for line := range strings.Lines(text[s[0]:end]) {
+			if !strings.Contains(line, "hatch tests --timeout") {
+				continue
+			}
+			h, g := hatchLimit.FindStringSubmatch(line), goLimit.FindStringSubmatch(line)
+			if h == nil || g == nil {
+				t.Fatalf("task %s runs hatch tests with no --timeout or no -timeout= the test reads: %s", text[s[2]:s[3]], line)
+			}
+			runs[text[s[2]:s[3]]] = append(runs[text[s[2]:s[3]]], [2]string{g[1], h[1]})
+		}
+	}
+	for _, c := range []struct{ task, goT, hatchT, taskT string }{
+		{"test", "9m", "9m30s", "10m"},
+		{"release-tests", "9m", "9m30s", "10m"},
+		{"test-release", "18m", "18m30s", "20m"},
+	} {
+		got := runs[c.task]
+		if len(got) != 1 {
+			t.Errorf("task --dry pre-push-members release runs hatch tests %d times in %s, and want once:\n%s", len(got), c.task, out)
+			continue
+		}
+		found := minutes.FindAllStringSubmatch(taskBlock(t, string(raw), c.task), -1)
+		if len(found) != 1 {
+			t.Errorf("%s has %d timeouts in minutes, and want one, over its run of hatch tests", c.task, len(found))
+			continue
+		}
+		have := [3]string{got[0][0], got[0][1], found[0][1] + "m"}
+		if want := [3]string{c.goT, c.hatchT, c.taskT}; have != want {
+			t.Errorf("%s runs go test with -timeout=%s, hatch with --timeout %s and has the timeout: %s, and want %s, %s and %s, each under the next", c.task, have[0], have[1], have[2], want[0], want[1], want[2])
 		}
 	}
 }
