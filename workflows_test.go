@@ -115,8 +115,9 @@ func workflowSteps(t *testing.T, name string) []string {
 // Windows to the second account peer's tests of one run as (peer/secondaccount_windows_test.go):
 // a step on Windows alone makes it before the step that runs the tests, and a step after that one
 // deletes it on every path and blanks its password. The password is masked before its first use,
-// and named on four lines alone: its making from a random source, its mask, net user's add, and
-// the line that hands it to the steps after through GITHUB_ENV; nothing else in the workflow names
+// and named on five lines alone: its making from a random source in two, under 100 characters
+// each, its mask, net user's add, and the line that hands it to the steps after through
+// GITHUB_ENV; nothing else in the workflow names
 // it, or the variable that holds it, but the delete step's blanking. A workflow on Windows that
 // this test does not know the test step of is red, so a new one is held too.
 //
@@ -135,7 +136,8 @@ func TestEveryWindowsJobMakesTheSecondAccountAndDeletesIt(t *testing.T) {
 		"release-tier.yml": `task release VERSION="$VERSION"`,
 	}
 	pwLines := []string{
-		`$pw = ([System.Convert]::ToBase64String($p) -replace '[+/]', 'x').Substring(0, 11) + 'aZ7'`,
+		`$pw = [System.Convert]::ToBase64String($p) -replace '[+/]', 'x'`,
+		`$pw = $pw.Substring(0, 11) + 'aZ7'`,
 		`"::add-mask::$pw"`,
 		`net user $name $pw /add /expires:never > $null`,
 		`"TESTENV_OTHER_ACCOUNT_PASSWORD=$pw" >> $env:GITHUB_ENV`,
@@ -196,26 +198,20 @@ func TestEveryWindowsJobMakesTheSecondAccountAndDeletesIt(t *testing.T) {
 	}
 }
 
-// TestTheTestWorkflowRunsOnEveryRunnerTheREADMECallsTested holds test.yml's matrix: a pull request
-// runs on Linux and Windows on amd64 and arm64, and a push to main, a v tag and a run by hand on
-// those and on macOS, every job to its end whatever another job does.
+// TestTheTestWorkflowRunsOnEveryRunnerTheREADMECallsTested holds test.yml's matrix: every run, a
+// pull request's as well as a push's, a v tag's and one by hand, tests on Linux and Windows on
+// amd64 and arm64 and on macOS, every job to its end whatever another job does. A pull request
+// lands on that run, since the pre-push hook runs the leak tier alone.
 //
-// What it costs when this fails: the README calls a system tested that no job tests, or one red job
-// cancels the others and hides what they would have shown.
+// What it costs when this fails: the README calls a system tested that no job tests, a pull
+// request lands with no run on a system the README names, or one red job cancels the others and
+// hides what they would have shown.
 func TestTheTestWorkflowRunsOnEveryRunnerTheREADMECallsTested(t *testing.T) {
 	t.Parallel()
 	text := workflowText(t, "test.yml")
-	matrix := regexp.MustCompile(`(?m)^        os: \$\{\{ github\.event_name == 'pull_request' && fromJSON\('(\[[^\]]*\])'\) \|\| fromJSON\('(\[[^\]]*\])'\) \}\}\n`).FindStringSubmatch(text)
-	if matrix == nil {
-		t.Fatal("test.yml: no os matrix of a pull request's runners and every other run's")
-	}
-	for _, m := range []struct{ when, got, want string }{
-		{"a pull request", matrix[1], `["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]`},
-		{"a push, a tag or a run by hand", matrix[2], `["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm", "macos-latest"]`},
-	} {
-		if m.got != m.want {
-			t.Errorf("test.yml: %s runs on %s, and wants %s", m.when, m.got, m.want)
-		}
+	want := "\n        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]\n"
+	if !strings.Contains(text, want) {
+		t.Errorf("test.yml: its os matrix is not %q", strings.TrimSpace(want))
 	}
 	if !regexp.MustCompile(`(?m)^      fail-fast: false\n`).MatchString(text) {
 		t.Error("test.yml: its matrix is not fail-fast: false")

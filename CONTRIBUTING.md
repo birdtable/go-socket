@@ -9,10 +9,17 @@ The checks need Go and nothing else: every tool is pinned in its own modfile und
 ```sh
 go tool -modfile=tools/task.mod task hooks      # once per clone: git runs hooks/pre-push as the tree has it
 go tool -modfile=tools/task.mod task pre-commit # quick: format, build, vet, the second consumer's tests
-go tool -modfile=tools/task.mod task pre-push   # what the hook runs: race tests, lint, API check and more
+go tool -modfile=tools/task.mod task pre-push   # what the hook runs: the leak tier alone; CI runs the rest
 ```
 
 `go test ./...` runs the tests alone.
+
+The pre-push hook runs hatch's leak tier alone: it reads what the push adds for a changed hook, a
+public-text hit, a name on the private list, a credential, and a change that does not build and vet.
+It needs `GRAGAS_NAMES_FILE` set to the private-names list's path, and refuses a push without it.
+The race tests, lint, the API check, the vulnerability check and the rest run in CI on the pull
+request: the tests on Linux, macOS and Windows, and every other check on Linux, reading darwin,
+windows and linux by `GOOS`. A pull request lands on a green run of both.
 
 Git runs the hooks folder as the checked-out tree has it, so a hook a branch adds there runs when you
 check that branch out, merge it or rebase it. Check out a pull request from outside only in a clone where

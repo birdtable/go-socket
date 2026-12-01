@@ -84,7 +84,8 @@ jobs:
           $name = 'gs' + [System.Convert]::ToHexString($b).ToLowerInvariant()
           "TESTENV_OTHER_ACCOUNT=$name" >> $env:GITHUB_ENV
           $p = [byte[]]::new(9); $rng.GetBytes($p)
-          $pw = ([System.Convert]::ToBase64String($p) -replace '[+/]', 'x').Substring(0, 11) + 'aZ7'
+          $pw = [System.Convert]::ToBase64String($p) -replace '[+/]', 'x'
+          $pw = $pw.Substring(0, 11) + 'aZ7'
           "::add-mask::$pw"
           net user $name $pw /add /expires:never > $null
           if ($LASTEXITCODE -ne 0) { "net user did not add the second account $name, exit $LASTEXITCODE"; exit 1 }
