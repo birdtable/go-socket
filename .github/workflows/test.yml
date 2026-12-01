@@ -106,9 +106,19 @@ jobs:
           echo "${why:-with -race}" > "$RUNNER_TEMP/race"
           # Untimed, the cold build first: each package's test binary, built as the run below
           # builds it and run by nobody, so the time below is the tests', as a tier on a warm
-          # machine spends it. A build that fails here fails go test below, which names it.
+          # machine spends it. Then the tools the tests start, built as they start them, as the
+          # Taskfile's warm builds them: hatch and go-task through go tool -n, which caches each
+          # build, and taskBin's go install of go-task, whose link Go caches apart. Without them
+          # the run below holds their cold builds, and every test that starts one waits on them.
+          # A build that fails here fails go test below, which names it.
           warm="an untimed build"
-          if ! go test $race -c -o "$RUNNER_TEMP/warm/" ./... > "$RUNNER_TEMP/warm.log" 2>&1; then
+          if ! {
+            go test $race -c -o "$RUNNER_TEMP/warm/" ./... &&
+              go tool -modfile=tools/hatch.mod -n hatch &&
+              go tool -modfile=tools/task.mod -n task &&
+              GOBIN="$RUNNER_TEMP/warm-bin" go install -modfile=tools/task.mod \
+                github.com/go-task/task/v3/cmd/task
+          } > "$RUNNER_TEMP/warm.log" 2>&1; then
             echo "the untimed build failed; go test below names why"
             warm="a failed untimed build, so its time holds a cold build"
           fi
