@@ -248,20 +248,6 @@ jobs:
             red=1
           fi
           exit "$red"
-      # MEASURING ONLY, taken out before review: the root package's tests one at a time, so
-      # each one's time is its own and not its neighbours' on the same cores, as a notice.
-      - name: root tests one at a time
-        if: ${{ !cancelled() }}
-        run: |
-          race=; if [ "$(cat "$RUNNER_TEMP/race")" = "with -race" ]; then race=-race; fi
-          start=$SECONDS
-          go test -json $race -count=1 -parallel 1 -timeout 15m . > "$RUNNER_TEMP/one.json" || true
-          took=$((SECONDS - start))
-          list=$(jq -s -r '[.[] | select(.Test != null and (.Test | contains("/") | not)
-              and (.Action == "pass" or .Action == "fail"))] | sort_by(-.Elapsed) | .[]
-              | "\(.Elapsed) \(.Action) \(.Test)"' "$RUNNER_TEMP/one.json" | tr -d '\r' |
-            awk '{ printf "%s%s", (NR > 1 ? "%0A" : ""), $0 }')
-          echo "::notice title=root tests one at a time::took $took s%0A$list"
 
   # Every check but the tests, on Linux alone. Each after tidy is a tier's own member, run through
   # the pinned go-task as the tiers run it, so CI and the local tiers hold the same checks, and
