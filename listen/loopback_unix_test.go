@@ -32,6 +32,9 @@ func accepting(t *testing.T, l *Listener) {
 	})
 }
 
+// endShell does nothing: no test here starts the Windows PowerShell the pipe tests share.
+func endShell() {}
+
 // accessOf says who may reach the local listener l: the socket's mode and its group.
 func accessOf(t *testing.T, l *Listener) string {
 	t.Helper()
