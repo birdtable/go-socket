@@ -7,10 +7,17 @@
 # no tool's dependencies reach the library's go.mod, and no two tools share a
 # graph. Run a tier with `go tool -modfile=tools/task.mod task <tier>`.
 #
+# Each command runs one program with its arguments, and no shell of its own: a task with
+# logic in it (a loop, a pipe, a file it writes, a check of a value) calls
+# internal/cmd/gate's step for it with go run, or a testkit command with go tool, so
+# go-task's shell does the same on darwin, linux and windows. testkit's Taskfile lint, the
+# member taskfile, holds every command to that.
+#
 # CGO_ENABLED is set on each command that cares, never left to the caller's
 # environment, which a task's env: does not override: 0 for build, vet and lint,
 # so a cross-system run needs no C compiler, and 1 for the race tests, which
-# need it.
+# need it. Where internal/cmd/gate runs the program, the gate sets it for that
+# program alone, so the gate's own go run builds as the caller's environment has it.
 #
 # A tier is a task whose members run together (deps:), each command of a member
 # with a timeout:, so a member that hangs fails by its name. A timeout guards a hang and not speed:
@@ -64,9 +71,6 @@ vars:
   GOLICENSES_BUILT: go tool -modfile=tools/go-licenses.mod -n go-licenses
   CHANGIE: go tool -modfile=tools/changie.mod changie
   GORELEASE: go tool -modfile=tools/gorelease.mod gorelease
-  APIDIFF_BUILT: go tool -modfile=tools/apidiff.mod -n apidiff
-  # The systems api reads the surface on, darwin first: the others are held to it.
-  API_SYSTEMS: darwin linux windows
 
 tasks:
   # hooks points the clone's core.hooksPath at hooks, the folder committed beside this file, in
@@ -95,7 +99,7 @@ tasks:
 
   pre-commit-members:
     internal: true
-    deps: [fmt, tidy, build, vet, second, contract, secrets]
+    deps: [fmt, tidy, build, vet, second, contract, secrets, taskfile]
 
   # pre-push is the leak tier alone: hatch leak, which reads what the push adds. It tests nothing
   # and has no budget row. The race tests, lint, api, vuln and the rest run in CI on the pull
@@ -138,6 +142,7 @@ tasks:
     deps:
       - fmt
       - tidy
+      - taskfile
       - secrets
       - systems
       - test-release
@@ -175,11 +180,8 @@ tasks:
       # packages under them compile. On a cold cache that was about 50 s of CPU in release's
       # first run, five ports at about 10 s each, slowing every test beside them.
       # -e records the module's own errors and builds the rest, so this exits 0 there.
-      - cmd: |
-          go tool dist list | while IFS=/ read -r goos goarch; do
-            case " {{.SYSTEMS}} " in *" $goos/"*) continue ;; esac
-            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go list -e -export -deps ./... > /dev/null || exit 1
-          done
+      # internal/cmd/gate's ports step reads go tool dist list and runs go list for each.
+      - cmd: go run ./internal/cmd/gate ports {{.SYSTEMS}}
         timeout: 10m
       - for: {var: BUILT}
         cmd: CGO_ENABLED=0 GOOS={{.ITEM}} go vet ./...
@@ -191,15 +193,12 @@ tasks:
       # The root package's tests build go-task with go install (taskBin), whose link Go
       # caches apart from go tool's build of the same tool: the same install, with cgo
       # on as test runs it.
-      - cmd: CGO_ENABLED=1 GOBIN='{{.ROOT_DIR}}/.task/warm' go install -modfile=tools/task.mod github.com/go-task/task/v3/cmd/task
+      - cmd: CGO_ENABLED=1 GOBIN='{{joinPath .ROOT_DIR ".task" "warm"}}' go install -modfile=tools/task.mod github.com/go-task/task/v3/cmd/task
         timeout: 10m
       - cmd: rm -rf .task/warm
         timeout: 1m
-      - cmd: |
-          for mod in tools/*.mod; do
-            tool=$(basename "$mod" .mod)
-            go tool -modfile="$mod" -n "$tool" > /dev/null || exit 1
-          done
+      # The gate's tools step runs go tool -n for each modfile of tools/.
+      - cmd: go run ./internal/cmd/gate tools
         timeout: 10m
 
   # budget holds a tier to its budget in gate/budgets.yaml with hatch budget.
@@ -214,32 +213,13 @@ tasks:
   # line (START=0 or LOAD=16 before a git commit, TIER=pre-commit after release) sets
   # none of them, as go-task takes a task's own var and a call's over both.
   # pre-push has none: it is hatch's leak tier alone, and runs no member to time.
+  # internal/cmd/gate's budget step holds the choices and hatch budget's call.
   budget:
     internal: true
     silent: true
     desc: Hold TIER's seconds since START to its budget in gate/budgets.yaml, with hatch budget.
     cmds:
-      - cmd: |
-          tier={{shellQuote .TIER}}
-          start={{shellQuote .START}}
-          load={{shellQuote .LOAD}}
-          case "$tier" in pre-commit|release) ;; *) echo "budget: TIER is '$tier', and wants pre-commit or release" >&2; exit 1 ;; esac
-          here='{{OS}}-{{ARCH}}'
-          if [ -z "${GITHUB_ACTIONS:-}" ] && grep -Eq "^host: $here[[:space:]]*\$" gate/budgets.yaml; then
-            row="$tier-budget"
-          elif [ "$tier" = release ] && [ -z "${GITHUB_ACTIONS:-}" ] && { [ "$here" = linux-amd64 ] || [ "$here" = windows-amd64 ]; }; then
-            row=release-budget-session
-          else
-            echo "$tier took $(( $(date +%s) - start )) s; no budget for this kind of host ($here), so none applies"
-            exit 0
-          fi
-          set -- --budgets gate/budgets.yaml --row '^(?P<id>[a-z-]+): *(?P<limit>[0-9]+) *$' --tier "$row" --since "$start"
-          case "$tier" in
-            pre-commit)
-              set -- "$@" --window 1 --limit 15 --loaded-when before --noun "the $tier" --excused "the load forgives it"
-              if [ -n "$load" ]; then set -- "$@" --load-before "$load"; fi ;;
-          esac
-          {{.HATCH}} budget "$@" --advice "gate/budgets.yaml has the tier's floor beside its budget"
+      - cmd: go run ./internal/cmd/gate budget -tier {{shellQuote .TIER}} -start {{shellQuote .START}} -load {{shellQuote .LOAD}} -host '{{OS}}-{{ARCH}}' -- {{.HATCH}} budget
         timeout: 10m
 
   fmt:
@@ -248,15 +228,22 @@ tasks:
     generates: [.task/pass/fmt]
     cmds:
       - rm -f .task/pass/fmt
-      - cmd: |
-          out="$(gofmt -l .)"
-          if [ -n "$out" ]; then
-            echo "gofmt would change these files:"
-            echo "$out"
-            exit 1
-          fi
+      - cmd: go run ./internal/cmd/gate fmt
         timeout: 1m
       - mkdir -p .task/pass && touch .task/pass/fmt
+
+  # taskfile is testkit's Taskfile lint (tools/taskfile, a module of its own, so testkit's
+  # graph never reaches the library's go.mod): each command of this file runs a program with
+  # its arguments, and no shell of its own, no pipe, loop, redirection but to the null
+  # device, utility such as grep or sed, or /tmp path, so a task runs alike on darwin, linux
+  # and windows. A task with logic calls internal/cmd/gate, or a testkit command, with go
+  # run or go tool. It reads the file as it stands, so it never skips. The push tier is
+  # hatch's leak tier alone, so CI's checks job runs it on every pull request.
+  taskfile:
+    desc: "testkit's Taskfile lint: each command of this file calls a program, with no pipe, loop, redirection, shell utility or /tmp path."
+    cmds:
+      - cmd: go -C tools/taskfile test -count=1 ./...
+        timeout: 10m
 
   tidy:
     desc: go.mod and go.sum are tidy.
@@ -324,11 +311,11 @@ tasks:
 
   test:
     desc: "The race tests, on this system, through Go's test cache: a package whose inputs did not change is not run again, judged by hatch tests. Not the one release runs alone (release-tests), nor the ones over 1 s that guard no fail-open, which release's test-release runs. On Windows, and in test-release, each test binary starts through internal/cmd/testexec, which go test caches nothing behind."
-    # TIER picks the script's flags and skip: test for test's own run, release for
+    # TIER picks the command's flags and skip: test for test's own run, release for
     # test-release's. It is the task's own var, which go-task takes over a variable
     # of the caller's environment and over one on the command line alike; {{.TASK}}
-    # is not, as `task release TASK=test` sets it. The script refuses any TIER but
-    # the two.
+    # is not, as `task release TASK=test` sets it. internal/cmd/gate refuses any TIER
+    # but the two.
     vars:
       TIER: test
       # RACE is -race where Go has a race detector for the system go builds for, and empty
@@ -340,7 +327,7 @@ tasks:
           if out="$(CGO_ENABLED=1 go list -race -f ok runtime 2>&1)"; then echo -race; exit 0; fi
           case "$out" in *"-race is not supported on "*) ;; *) echo "$out" >&2; exit 1;; esac
     cmds:
-      # test's own run and release's are one script, test-release's an alias of
+      # test's own run and release's are one command, test-release's an alias of
       # this one, so the two are judged alike and keep what a failure leaves alike.
       # The flags and the skip are the tier's, from TIER above. test has neither
       # -count=1 nor -shuffle, either of which stops Go caching a package's pass;
@@ -369,21 +356,21 @@ tasks:
       # test's 10m; release's 18m, 18m30s and test-release's 20m, as release runs every
       # test again with -race and no cache, and a cold hosted macOS runner was still
       # building the module for each system in the tests that run hatch at 9m30s, with
-      # nothing hung (release-tier run 46587347625). TIER picks the two in the script, and
+      # nothing hung (release-tier run 46587347625). TIER picks the two in the command, and
       # go-task takes no template in a timeout:, so each task holds its own.
       # TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang holds the six.
       #
       # hatch's stdout (go test's json on a red, and its verdict line last) and its
-      # stderr go beside the tree, in the git-ignored build/, named by task's pid and
-      # the time, so two runs never share a file (on Windows, mktemp in task's shell names a path under /tmp that
-      # nothing can open). A green prints both and removes them; a red prints the
+      # stderr go beside the tree, in the git-ignored build/, named by the gate's pid and
+      # the time, so two runs never share a file (on Windows, mktemp in task's shell named a path
+      # under /tmp that nothing could open). A green prints both and removes them; a red prints the
       # stderr, the failed tests' lines and the verdict, keeps both and names them with
       # hatch's exit, so a tier that fails with no test line still leaves what go test
       # said.
       #
       # Where it runs, go test starts each test binary through internal/cmd/testexec, built
       # beside them and removed after the run (a removal that leaves it, as on one Windows run,
-      # says so), which adds to $run.exits a line as each binary starts and one as it ends, with
+      # says so), which adds to the run's .exits file a line as each binary starts and one as it ends, with
       # its exit code in full and its last line of output. The file is kept with
       # the json, so a binary ended from outside is told from one that failed even when hatch
       # and its json are cut off. hatch passes go test its own arguments after -race, -exec
@@ -392,7 +379,7 @@ tasks:
       # with it, go test passes the binary no -test.testlogfile and caches no pass (cmd/go's
       # test.go), so test on any other system runs without it, and keeps Go's test cache.
       #
-      # race is the race detector's option the tier adds to GORACE, after the caller's own.
+      # -gorace is the race detector's option the tier adds to GORACE, after the caller's own.
       # A race test binary that exits 0 waits atexit_sleep_ms first, a second unless set, so a
       # goroutine still running may report a race. That second is on every package's time, and
       # listen's package is the member's longest path. test takes it out,
@@ -407,41 +394,17 @@ tasks:
       # skip, and say so with the names; under GitHub Actions the tier is red instead, before
       # any test runs, as every Windows job there makes the account first, so no CI job passes
       # with them left out. TestTheSecondAccountTestsAreLeftOutOffCIAlone holds both, and the
-      # names to the file's own.
-      - cmd: &test-run |
-          {{if eq .TIER "release"}}flags='-count=1 -shuffle=on'; skip='^TestTheVersionCheckRefusesAnythingButOneTag$'; race=''{{else if eq .TIER "test"}}flags=''; skip='^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing)$'; race='atexit_sleep_ms=0'{{else}}echo "test: TIER is '{{.TIER}}', and wants test or release" >&2; exit 1{{end}}
-          if [ -n "$race" ]; then GORACE="${GORACE:+$GORACE }$race"; export GORACE; fi
-          {{if not .RACE}}echo "test: without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says"{{end}}
-          {{if eq OS "windows"}}if [ -z "${TESTENV_OTHER_ACCOUNT:-}" ]; then other='TestASecondAccountThePipeDoesNotListIsRefusedAtTheDial|TestPeerOfAPipeIsASecondAccountsSIDBeforeAByteIsRead|TestPeerOfTheDiallingSideIsASecondAccountThatOwnsThePipe'; if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "test: TESTENV_OTHER_ACCOUNT is unset under GitHub Actions, where every Windows job makes the second account that peer's tests of one run as; none is left out there" >&2; exit 1; fi; echo "test: no second account here (TESTENV_OTHER_ACCOUNT is unset), so peer's tests that run as one are left out by name: $other"; skip="$skip|^($other)\$"; fi{{end}}
-          {{if or (eq .TIER "release") (eq OS "windows")}}through=testexec{{else}}through=''{{end}}
-          mkdir -p "{{toSlash .ROOT_DIR}}/build"
-          run="{{toSlash .ROOT_DIR}}/build/test-$$-{{now | date "20060102T150405.000000000"}}"
-          code=0
-          exits=''
-          set --
-          if [ -n "$through" ]; then
-            CGO_ENABLED=0 go build -o "$run.testexec{{exeExt}}" ./internal/cmd/testexec
-            set -- -exec "'$run.testexec{{exeExt}}'"
-            exits=", each test binary's start and end in $run.exits"
-          fi
-          CGO_ENABLED=1 GO_SOCKET_TEST_EXITS="$run.exits" {{.HATCH}} tests --timeout {{if eq .TIER "release"}}18m30s{{else}}9m30s{{end}} --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} "$@" $flags -timeout={{if eq .TIER "release"}}18m{{else}}9m{{end}} -skip "$skip" ./... >"$run.out" 2>"$run.err" || code=$?
-          if [ -n "$through" ]; then
-            rm -f "$run.testexec{{exeExt}}"
-            if [ -e "$run.testexec{{exeExt}}" ]; then echo "test: $run.testexec{{exeExt}} is still there after rm -f; on Windows something may hold it open" >&2; fi
-          fi
-          cat "$run.err"
-          if [ "$code" -ne 0 ]; then
-            # What made it red, by name: internal/cmd/testred reads the kept json for each
-            # failed test, test that never ended, failed package and build, with its output.
-            CGO_ENABLED=0 go run ./internal/cmd/testred "$run.out" || echo "test: internal/cmd/testred could not read $run.out" >&2
-            if [ -s "$run.exits" ]; then echo "test: each test binary's start and end, from $run.exits:"; cat "$run.exits"; fi
-            tail -n 1 "$run.out"
-            if [ -s "$run.out" ]; then out="kept"; else out="empty"; fi
-            echo "test: hatch tests exited $code; go test's json and the verdict are $out in $run.out, the stderr in $run.err$exits"
-            exit "$code"
-          fi
-          cat "$run.out"
-          rm -f "$run.out" "$run.err" "$run.exits"
+      # names, -other, to the file's own.
+      #
+      # internal/cmd/gate's test step does each of these, the shell once here gone: it adds
+      # -exec, the flags and the skip to hatch's line after --, and keeps or removes the files.
+      - cmd: &test-run >-
+          go run ./internal/cmd/gate test -tier '{{.TIER}}' -os '{{OS}}'
+          -flags '{{if eq .TIER "release"}}-count=1 -shuffle=on{{end}}'
+          -skip '{{if eq .TIER "release"}}^TestTheVersionCheckRefusesAnythingButOneTag${{else}}^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing)${{end}}'
+          -gorace '{{if eq .TIER "test"}}atexit_sleep_ms=0{{end}}'
+          -other 'TestASecondAccountThePipeDoesNotListIsRefusedAtTheDial|TestPeerOfAPipeIsASecondAccountsSIDBeforeAByteIsRead|TestPeerOfTheDiallingSideIsASecondAccountThatOwnsThePipe'
+          -- {{.HATCH}} tests --timeout {{if eq .TIER "release"}}18m30s{{else}}9m30s{{end}} --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -timeout={{if eq .TIER "release"}}18m{{else}}9m{{end}} ./...
         timeout: 10m
 
   test-release:
@@ -460,9 +423,10 @@ tasks:
     vars:
       RACE: *race
     cmds:
-      - cmd: |
-          {{if not .RACE}}echo "release-tests: without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says"{{end}}
-          CGO_ENABLED=1 {{.HATCH}} tests --timeout 9m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -count=1 -timeout=9m -run '^TestTheVersionCheckRefusesAnythingButOneTag$' .
+      # internal/cmd/gate's hatch step says where it runs without -race, and sets cgo on.
+      - cmd: >-
+          go run ./internal/cmd/gate hatch -name release-tests --
+          {{.HATCH}} tests --timeout 9m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -count=1 -timeout=9m -run '^TestTheVersionCheckRefusesAnythingButOneTag$' .
         timeout: 10m
 
   lint:
@@ -476,17 +440,9 @@ tasks:
       # go tool -n builds the linter for this system and prints where it is;
       # GOOS and GOARCH then reach only the runs, each of which lints the files
       # of its system. --allow-parallel-runners lets the runs, and another
-      # clone's, share the linter's cache instead of refusing.
-      - cmd: &lint-run |
-          bin="$({{.LINT_BUILT}})" || exit 1
-          pids=""
-          for sys in {{.SYSTEMS}}; do
-            CGO_ENABLED=0 GOOS="${sys%/*}" GOARCH="${sys#*/}" "$bin" run --allow-parallel-runners ./... &
-            pids="$pids $!"
-          done
-          bad=0
-          for p in $pids; do wait "$p" || bad=1; done
-          exit $bad
+      # clone's, share the linter's cache instead of refusing. internal/cmd/gate's
+      # lint step starts the runs together and is red where any fails.
+      - cmd: &lint-run "go run ./internal/cmd/gate lint -built '{{.LINT_BUILT}}' {{.SYSTEMS}}"
         timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/lint
 
@@ -505,18 +461,19 @@ tasks:
       - cmd: *lint-run
         timeout: 20m
 
-  # api holds the exported surface three ways, with
-  # apidiff (tools/apidiff.mod) for darwin, linux and windows, from export data it writes
-  # for each, cgo off, on the host's GOARCH:
+  # api holds the exported surface three ways, with testkit's apigate (tools/apigate.mod),
+  # which runs apidiff (tools/apidiff.mod) for darwin, linux and windows, from export data it
+  # writes for each, cgo off, on the host's GOARCH:
   #
-  # - Against the last tag, the one git describe finds from HEAD: that tag's tree is read
-  #   out of the repository through an index of the check's own, never a checkout and
-  #   never the network, and apidiff's incompatible lines for the three, joined and sorted,
-  #   must be api/breaks/<tag>.txt byte for byte, or nothing where there is no such file.
-  #   An undeclared break is red, and so is a declared line that no longer happens; after
-  #   the next tag the same tree is green with nothing edited. A repository with no tag
-  #   says so and skips this part alone; a shallow clone, which may only seem to have
-  #   none, is red.
+  # - Against the last tag: with -before-head, the newest v tag that is an ancestor of HEAD and
+  #   does not point at it, so a run at a tag holds the breaks since the tag before it. That
+  #   tag's tree is read out of the repository through an index of the gate's own, never a
+  #   checkout and never the network, and apidiff's incompatible lines for the three, joined
+  #   and sorted, must be api/breaks/<tag>.txt byte for byte, or nothing where there is no
+  #   such file. An undeclared break is red, and so is a declared line that no longer happens.
+  #   A shallow clone, which may only seem to have no tag, is red. apigate passes where the
+  #   repository holds no tag at all, so internal/cmd/gate's tags step runs first and is red
+  #   there: a clone that fetched no tag holds no break, and api fails closed.
   # - Between the systems: apidiff's whole report of darwin's surface against linux's and
   #   windows', each line led by the system and a tab, must be api/systems.txt less its #
   #   lines (none else: the three are one surface), so a name, or a signature, one system
@@ -529,107 +486,13 @@ tasks:
   #   alike in the other birdtable libraries.
   #
   # A system whose tree apidiff cannot read is red by itself, never an empty report. It
-  # reads the tags as well as the tree, so it never skips; the whole of it is about 1 s,
-  # the systems read one after another.
+  # reads the tags as well as the tree, so it never skips.
   api:
-    silent: true
-    desc: "The API: apidiff for darwin, linux and windows against the last tag, red on a break api/breaks/<tag>.txt does not hold; darwin's surface against linux's and windows', red on a difference api/systems.txt does not hold; and each name api/marks.txt marks, found by go doc."
+    desc: "The API, by testkit's apigate: apidiff for darwin, linux and windows against the newest v tag below HEAD, red on a break api/breaks/<tag>.txt does not hold and with no v tag; darwin's surface against linux's and windows', red on a difference api/systems.txt does not hold; and each name api/marks.txt marks, found by go doc."
     cmds:
-      - cmd: |
-          bin="$({{.APIDIFF_BUILT}})" || exit 1
-          # Not mktemp: on Windows it names a path under /tmp that nothing can open. And
-          # no >> anywhere: there go-task's interpreter cannot append an external
-          # program's output to a file ("Bad file descriptor"),
-          # so each program writes a file of its own with > and the files are joined after.
-          d="${TMPDIR:-${TEMP:-/tmp}}/go-socket-api-$$"
-          mkdir "$d" || exit 1
-          done_() { rm -rf "$d"; exit "$1"; }
-          # read_ SIDE DIR: the export data of the module at DIR for each system, to
-          # $d/SIDE-<system>.exp; red, saying why, for each system where one fails.
-          # Its flag is unread, not bad: a shell function shares the caller's variables.
-          read_() {
-            side="$1"; dir="$2"; unread=0
-            for sys in {{.API_SYSTEMS}}; do
-              (cd "$dir" && GOWORK=off GOOS="$sys" CGO_ENABLED=0 "$bin" -m -w "$d/$side-$sys.exp" . 2>"$d/$side-$sys.err") && continue
-              echo "api: apidiff could not read the $side's tree for $sys:" >&2
-              cat "$d/$side-$sys.err" >&2
-              unread=1
-            done
-            return $unread
-          }
-          read_ head . || done_ 1
-          bad=0
-          # The systems.
-          set --
-          for sys in {{.API_SYSTEMS}}; do
-            [ "$sys" = darwin ] && continue
-            "$bin" -m "$d/head-darwin.exp" "$d/head-$sys.exp" > "$d/systems-$sys.out" 2>"$d/systems-$sys.err" || {
-              echo "api: apidiff could not compare darwin with $sys:" >&2; cat "$d/systems-$sys.err" >&2; done_ 1; }
-            while IFS= read -r line; do
-              printf '%s\t%s\n' "$sys" "$line"
-            done < "$d/systems-$sys.out" > "$d/systems-$sys.tab"
-            set -- "$@" "$d/systems-$sys.tab"
-          done
-          cat "$@" > "$d/systems.txt" || done_ 1
-          if [ ! -f api/systems.txt ]; then
-            echo "api: api/systems.txt is missing; it holds the differences between darwin's surface and linux's and windows', empty when there are none" >&2
-            bad=1
-          else
-            while IFS= read -r line; do
-              case "$line" in '#'*) continue ;; esac
-              printf '%s\n' "$line"
-            done < api/systems.txt > "$d/systems.want"
-          fi
-          if [ -f api/systems.txt ] && ! git diff --no-index --exit-code "$d/systems.want" "$d/systems.txt"; then
-            echo "api: darwin's surface against linux's and windows' is not what api/systems.txt holds (- the file, + apidiff): a name or a signature one system alone has" >&2
-            bad=1
-          fi
-          # The last tag. A shallow clone may hold no tag at all, so it is red, not "no tag yet".
-          if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
-            echo "api: the repository is a shallow clone, so the last tag cannot be told from no tag; fetch it whole (git fetch --unshallow --tags)" >&2
-            bad=1
-          elif [ -z "$(git tag --list 'v*')" ]; then
-            echo "api: no tag yet, so no break to hold to one; the systems and the marks are checked"
-          else
-            base="$(git describe --tags --abbrev=0 --match 'v*')" || {
-              echo "api: git describe finds no v tag from HEAD, though the repository has tags: a shallow clone, or a branch the tags are not on" >&2; done_ 1; }
-            GIT_INDEX_FILE="$d/index" git read-tree "$base^{tree}" || done_ 1
-            GIT_INDEX_FILE="$d/index" git checkout-index -a --prefix="$d/base/" || done_ 1
-            read_ base "$d/base" || done_ 1
-            set --
-            for sys in {{.API_SYSTEMS}}; do
-              "$bin" -m -incompatible "$d/base-$sys.exp" "$d/head-$sys.exp" > "$d/breaks-$sys.got" 2>"$d/breaks-$sys.err" || {
-                echo "api: apidiff could not compare $base with the tree for $sys:" >&2; cat "$d/breaks-$sys.err" >&2; done_ 1; }
-              set -- "$@" "$d/breaks-$sys.got"
-            done
-            LC_ALL=C sort -u "$@" > "$d/breaks.txt" || done_ 1
-            want="api/breaks/$base.txt"
-            [ -f "$want" ] || { want="$d/none.txt"; : > "$want"; }
-            if ! git diff --no-index --exit-code "$want" "$d/breaks.txt"; then
-              echo "api: the breaks since $base are not what api/breaks/$base.txt declares (- declared, + apidiff, for darwin, linux and windows): a commit that removes or changes an exported name adds apidiff's line there" >&2
-              bad=1
-            fi
-          fi
-          # The marks.
-          if [ ! -f api/marks.txt ]; then
-            echo "api: api/marks.txt is missing; it names each name that is not experimental, and none is today" >&2
-            bad=1
-          else
-            while IFS= read -r line; do
-              case "$line" in ''|'#'*) continue ;; esac
-              IFS='	' read -r pkg name mark rest <<EOF
-          $line
-          EOF
-              if [ -z "$mark" ] || [ -n "$rest" ] || [ "$mark" = experimental ]; then
-                echo "api: api/marks.txt has \"$line\", and wants <package>, <name> and a mark other than experimental, tab-separated" >&2
-                bad=1
-              elif ! go doc "./$pkg" "$name" > /dev/null 2>&1; then
-                echo "api: api/marks.txt marks $pkg $name $mark, and go doc finds no such name" >&2
-                bad=1
-              fi
-            done < api/marks.txt
-          fi
-          done_ $bad
+      - cmd: go run ./internal/cmd/gate tags
+        timeout: 10m
+      - cmd: go tool -modfile=tools/apigate.mod apigate -before-head
         timeout: 10m
 
   # The ceiling is internal/cmd/measure's Ceiling, set by measure and moved
@@ -660,19 +523,7 @@ tasks:
     desc: gitleaks over the tree and over every commit. Fails where this tree has no history of its own to scan; secrets-tree scans the tree alone.
     cmds:
       - task: secrets-tree
-      - cmd: |
-          why=""
-          if ! top="$(git rev-parse --show-cdup 2>/dev/null)"; then
-            why="git reads no repository here (no .git, or one it may not read)"
-          elif [ -n "$top" ]; then
-            why="the repository git reads is a folder above this tree, not the tree's own"
-          elif ! git rev-parse --verify --quiet 'HEAD^{commit}' >/dev/null; then
-            why="the repository has no commit"
-          fi
-          if [ -n "$why" ]; then
-            echo "secrets: no history to scan: $why, and gitleaks would pass having scanned 0 commits. secrets-tree scans the tree alone." >&2
-            exit 1
-          fi
+      - cmd: go run ./internal/cmd/gate history
         timeout: 1m
       - cmd: '{{.GITLEAKS}} git . --config .gitleaks.toml --redact --no-banner'
         timeout: 10m
@@ -703,12 +554,7 @@ tasks:
     generates: [.task/pass/vuln]
     cmds:
       - rm -f .task/pass/vuln
-      - cmd: |
-          bin="$({{.GOVULNCHECK_BUILT}})" || exit 1
-          for goos in {{.BUILT}}; do
-            echo "vuln: GOOS=$goos"
-            GOOS="$goos" "$bin" ./... || exit 1
-          done
+      - cmd: go run ./internal/cmd/gate goos -name vuln -built '{{.GOVULNCHECK_BUILT}}' -goos '{{.BUILT}}' -- ./...
         timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/vuln
 
@@ -718,12 +564,7 @@ tasks:
     generates: [.task/pass/licenses]
     cmds:
       - rm -f .task/pass/licenses
-      - cmd: |
-          bin="$({{.GOLICENSES_BUILT}})" || exit 1
-          for goos in {{.BUILT}}; do
-            echo "licenses: GOOS=$goos"
-            GOOS="$goos" "$bin" check ./... --allowed_licenses=Apache-2.0,BSD-2-Clause,BSD-3-Clause,MIT,ISC || exit 1
-          done
+      - cmd: go run ./internal/cmd/gate goos -name licenses -built '{{.GOLICENSES_BUILT}}' -goos '{{.BUILT}}' -- check ./... --allowed_licenses=Apache-2.0,BSD-2-Clause,BSD-3-Clause,MIT,ISC
         timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/licenses
 
@@ -737,14 +578,9 @@ tasks:
     env:
       VERSION: '{{.VERSION}}'
     cmds:
-      # grep -x tests each line, so a value of two lines, one of them a good
-      # tag, would pass it. The case refuses an empty value and
-      # any byte but v, a digit and a dot, a newline among them, so the grep
-      # then sees one line, the whole value.
-      - cmd: |
-          bad() { printf 'the version is "%s", and wants one tag such as v0.1.0\n' "$VERSION"; exit 1; }
-          case "$VERSION" in ''|*[!v0-9.]*) bad ;; esac
-          printf '%s\n' "$VERSION" | grep -Eqx 'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)' || bad
+      # internal/cmd/gate's version step reads the whole value, so a value of two
+      # lines, one of them a good tag, is refused.
+      - cmd: go run ./internal/cmd/gate version
         timeout: 1m
 
   gorelease:
@@ -763,26 +599,8 @@ tasks:
       #   - otherwise git describe must find a v tag below VERSION in HEAD's history, or it is red,
       #     and gorelease runs with -version alone, its base found as before.
       # VERSION itself is left out, so a run at the tag finds the tag before it.
-      - cmd: |
-          if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
-            echo "gorelease: the repository is a shallow clone, so the last tag cannot be told from no tag; fetch it whole (git fetch --unshallow --tags)" >&2
-            exit 1
-          fi
-          tags="$(git tag --list 'v*')" || exit 1
-          others=0
-          for t in $tags; do
-            [ "$t" = "$VERSION" ] || others=1
-          done
-          if [ "$others" = 0 ]; then
-            echo "gorelease: no tag yet, $VERSION's own aside, so no base to compare with; $VERSION's form is checked alone"
-            {{.GORELEASE}} -base=none -version="$VERSION"
-            exit
-          fi
-          git describe --tags --abbrev=0 --match 'v*' --exclude "$VERSION" HEAD > /dev/null || {
-            echo "gorelease: git describe finds no v tag below $VERSION from HEAD, though the repository has tags: a shallow clone, or a branch the tags are not on" >&2
-            exit 1
-          }
-          {{.GORELEASE}} -version="$VERSION"
+      # internal/cmd/gate's gorelease step holds the rule and runs gorelease.
+      - cmd: go run ./internal/cmd/gate gorelease -- {{.GORELEASE}}
         timeout: 10m
 
   changelog:
@@ -793,12 +611,5 @@ tasks:
       - task: version
         vars:
           VERSION: '{{.VERSION}}'
-      - cmd: |
-          v="$VERSION"
-          {{.CHANGIE}} merge --dry-run | diff - CHANGELOG.md || {
-            echo "CHANGELOG.md is not what changie merge writes"; exit 1; }
-          if [ -f ".changes/$v.md" ]; then
-            echo "the notes of $v: .changes/$v.md"; exit 0
-          fi
-          {{.CHANGIE}} batch "$v" --dry-run
+      - cmd: go run ./internal/cmd/gate changelog -- {{.CHANGIE}}
         timeout: 10m

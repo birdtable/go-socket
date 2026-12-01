@@ -78,8 +78,10 @@ linters:
           # cli.process.1: a library has no runner. Only its tests start a process:
           # the test binary again, as a child, or sh to hand that child a socket.
           # internal/cmd/testexec, a tool of the Taskfile's, starts the test binary
-          # go test names to it, which is all it does.
-          files: ["$all", "!$test", "!**/internal/cmd/testexec/run.go"]
+          # go test names to it, which is all it does. internal/cmd/gate, the
+          # Taskfile's one program per command, runs the tools each task's line
+          # hands it (go, git, hatch, changie), as the task's shell did.
+          files: ["$all", "!$test", "!**/internal/cmd/testexec/run.go", "!**/internal/cmd/gate/**"]
           deny:
             - pkg: os/exec
               desc: "cli.process.1: start programs through the runner"
@@ -195,11 +197,11 @@ linters:
               desc: "layers.yaml: caller does not import peer"
             - pkg: github.com/birdtable/go-socket/listen
               desc: "layers.yaml: caller does not import listen"
-        # layers.yaml: internal/cmd/measure, internal/cmd/testexec and
-        # internal/cmd/testred, the repo's tasks, import the standard library
-        # alone, their tests included.
+        # layers.yaml: internal/cmd/gate, internal/cmd/measure,
+        # internal/cmd/testexec and internal/cmd/testred, the repo's tasks,
+        # import the standard library alone, their tests included.
         layer-measure:
-          files: ["**/internal/cmd/measure/**", "**/internal/cmd/testexec/**", "**/internal/cmd/testred/**"]
+          files: ["**/internal/cmd/gate/**", "**/internal/cmd/measure/**", "**/internal/cmd/testexec/**", "**/internal/cmd/testred/**"]
           list-mode: strict
           allow:
             - $gostd
@@ -592,6 +594,19 @@ linters:
       # binary's non-zero end; a stderr that takes no write leaves nowhere else
       # to say it, and the binary's code is given either way.
       - path: ^internal/cmd/testexec/run\.go$
+        linters: [errcheck]
+        text: "fmt\\.Fprint"
+      # internal/cmd/gate runs what the Taskfile's line hands it, after --,
+      # and reads and writes the files a task names (gate/budgets.yaml,
+      # CHANGELOG.md, the run's files in build/): all come from Taskfile.yml,
+      # never from outside the tier, as the task's shell had them.
+      - path: ^internal/cmd/gate/[^/]+\.go$
+        linters: [gosec]
+        text: "G(204|304|702|703):"
+      # the gate prints its verdict and what it ran to its stdout and stderr;
+      # a stream that takes no write leaves nowhere else to say it, and the
+      # step's code is given either way.
+      - path: ^internal/cmd/gate/[^/]+\.go$
         linters: [errcheck]
         text: "fmt\\.Fprint"
       # testexec's test child stands in for a test binary: it prints its lines
