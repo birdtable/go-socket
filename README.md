@@ -141,7 +141,7 @@ and its `go vet` checks, and nothing builds it.
 | Linux | amd64 | tested, on `ubuntu-latest` |
 | Windows | amd64 | tested, on `windows-latest` |
 | macOS | arm64 | tested, on `macos-latest` (a push to main, a tag and a run by hand) |
-| Linux | arm64 | built and vetted, not tested |
+| Linux | arm64 | tested, on `ubuntu-24.04-arm` |
 | Windows | arm64 | built and vetted, not tested |
 | macOS | amd64 | built and vetted, not tested |
 | FreeBSD | amd64, arm64 | built and vetted, not tested |
