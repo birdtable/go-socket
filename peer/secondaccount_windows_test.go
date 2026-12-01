@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 	"unsafe"
@@ -71,10 +70,11 @@ const (
 // test file alone: no file the package builds starts a process as another account.
 var createProcessWithLogon = windows.NewLazySystemDLL("advapi32.dll").NewProc("CreateProcessWithLogonW") //nolint:gochecknoglobals // arch.ports.12: a proc is loaded once, as x/sys keeps its own
 
-// logonStarts makes the tests' CreateProcessWithLogonW calls one at a time: with the three tests
-// in parallel, Windows' secondary logon service refused one call with ERROR_SERVICE_ALREADY_RUNNING
-// ("An instance of the service is already running", run 46611101615 on windows-latest).
-var logonStarts sync.Mutex //nolint:gochecknoglobals // the calls of one test process share one service, so one lock
+// logonStarts holds the one CreateProcessWithLogonW call under way, so the tests' calls go one at
+// a time: with the three tests in parallel, Windows' secondary logon service refused one call with
+// ERROR_SERVICE_ALREADY_RUNNING ("An instance of the service is already running", run 46611101615
+// on windows-latest). A test waits for it within its bound, and a call that never returns keeps it.
+var logonStarts = make(chan struct{}, 1) //nolint:gochecknoglobals // the calls of one test process share one service, so one slot
 
 // secondAccountChild is the child a second-account test started, when start, the environment the
 // process started in, names a mode in childModeVar: it does what the mode says and ends Main with
@@ -213,8 +213,8 @@ type child struct {
 	ended <-chan uint32
 	// said is the file the child writes how far it got to, and why it failed.
 	said string
-	// late is closed childBound after the child started, at deadline: a test waits on the
-	// child no longer.
+	// late is closed childBound after the start began, at deadline: a test waits on the child
+	// no longer.
 	late     <-chan struct{}
 	deadline time.Time
 }
@@ -237,22 +237,29 @@ func (c *child) stuck(what string) string {
 	said, err := os.ReadFile(c.said)
 	switch {
 	case err != nil:
-		return fmt.Sprintf("the second account's child was still running %v after it started, while the test waited for %s, and what it wrote cannot be read: %v", childBound, what, err)
+		return fmt.Sprintf("the second account's child was still running %v after its start began, while the test waited for %s, and what it wrote cannot be read: %v", childBound, what, err)
 	case len(said) == 0:
-		return fmt.Sprintf("the second account's child was still running %v after it started, while the test waited for %s, and wrote nothing: it never reached its own code", childBound, what)
+		return fmt.Sprintf("the second account's child was still running %v after its start began, while the test waited for %s, and wrote nothing: it never reached its own code", childBound, what)
 	default:
-		return fmt.Sprintf("the second account's child was still running %v after it started, while the test waited for %s; it wrote:\n%s", childBound, what, said)
+		return fmt.Sprintf("the second account's child was still running %v after its start began, while the test waited for %s; it wrote:\n%s", childBound, what, said)
 	}
 }
 
 // startAs starts the test binary as a's child in mode, with vars (each NAME=value) in its
 // environment beside the mode's. The binary is a copy in a folder of the test's own, whose access
 // list lets a read and run it and nothing more, beside the file the child may write why it
-// failed. The child is ended, if it is still running, when the test ends.
+// failed. The child is ended, if it is still running, when the test ends. The whole start, the
+// wait for logonStarts and the call among it, is within the child's bound, and each step is
+// logged, so a start that never ends fails the test naming the step.
 func startAs(t *testing.T, a secondAccount, mode string, vars ...string) *child {
 	t.Helper()
+	bound, cancel := context.WithTimeout(t.Context(), childBound)
+	t.Cleanup(cancel)
+	deadline, _ := bound.Deadline()
+	t.Logf("startAs: starting the child as %s in mode %s", a.name, mode)
 	me := self(t)
 	dir := t.TempDir()
+	t.Logf("startAs: copying the test binary to %s", dir)
 	protect(t, dir, fmt.Sprintf("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;%s)(A;OICI;FRFX;;;%s)", me, a.sid))
 	bin := filepath.Join(dir, "peer.test.exe")
 	exe, err := os.Executable()
@@ -267,6 +274,7 @@ func startAs(t *testing.T, a secondAccount, mode string, vars ...string) *child 
 		t.Fatal(err)
 	}
 	protect(t, said, fmt.Sprintf("D:P(A;;FA;;;SY)(A;;FA;;;%s)(A;;FRFW;;;%s)", me, a.sid))
+	t.Log("startAs: the binary and the child's file are in place")
 
 	env := append([]string{
 		"SYSTEMROOT=" + os.Getenv("SYSTEMROOT"),
@@ -295,11 +303,6 @@ func startAs(t *testing.T, a secondAccount, mode string, vars ...string) *child 
 	if err != nil {
 		t.Fatal(err)
 	}
-	pass, err := windows.UTF16FromString(a.password)
-	if err != nil {
-		t.Fatalf("%s holds a NUL, which no password may", otherPasswordVar)
-	}
-	defer clear(pass)
 	app, err := windows.UTF16PtrFromString(bin)
 	if err != nil {
 		t.Fatal(err)
@@ -312,16 +315,51 @@ func startAs(t *testing.T, a secondAccount, mode string, vars ...string) *child 
 	if err != nil {
 		t.Fatal(err)
 	}
-	var si windows.StartupInfo
-	si.Cb = uint32(unsafe.Sizeof(si))
-	var pi windows.ProcessInformation
-	const flags = windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_NO_WINDOW
-	logonStarts.Lock()
-	if ok, _, err := createProcessWithLogon.Call(uintptr(unsafe.Pointer(user)), uintptr(unsafe.Pointer(domain)), uintptr(unsafe.Pointer(&pass[0])), 0, uintptr(unsafe.Pointer(app)), uintptr(unsafe.Pointer(&line[0])), flags, uintptr(unsafe.Pointer(&block[0])), uintptr(unsafe.Pointer(wd)), uintptr(unsafe.Pointer(&si)), uintptr(unsafe.Pointer(&pi))); ok&0xffffffff == 0 { //nolint:gosec // G103: a proc x/sys does not wrap takes its pointers as uintptr, as peer's own does
-		logonStarts.Unlock()
-		t.Fatalf("CreateProcessWithLogonW as %s: %v", a.name, err)
+	pass, err := windows.UTF16FromString(a.password)
+	if err != nil {
+		t.Fatalf("%s holds a NUL, which no password may", otherPasswordVar)
 	}
-	logonStarts.Unlock()
+	t.Log("startAs: waiting for the logon slot")
+	select {
+	case logonStarts <- struct{}{}:
+	case <-bound.Done():
+		clear(pass)
+		t.Fatalf("startAs: the logon slot was still held %v after the start began: another test's CreateProcessWithLogonW has not returned", childBound)
+	}
+	t.Logf("startAs: calling CreateProcessWithLogonW as %s", a.name)
+	// The call runs on a goroutine of its own, so the test stops waiting at its bound: a call that
+	// returns after the test gave up ends the process it started.
+	type started struct {
+		pi  windows.ProcessInformation
+		err error
+	}
+	done, gaveUp := make(chan started), make(chan struct{})
+	go func() {
+		pi, err := logon(user, domain, pass, app, line, block, wd)
+		clear(pass)
+		<-logonStarts
+		select {
+		case done <- started{pi, err}:
+		case <-gaveUp:
+			if err == nil {
+				_ = windows.TerminateProcess(pi.Process, 1)
+				_ = windows.CloseHandle(pi.Thread)
+				_ = windows.CloseHandle(pi.Process)
+			}
+		}
+	}()
+	var st started
+	select {
+	case st = <-done:
+	case <-bound.Done():
+		close(gaveUp)
+		t.Fatalf("startAs: CreateProcessWithLogonW as %s had not returned %v after the start began", a.name, childBound)
+	}
+	if st.err != nil {
+		t.Fatalf("CreateProcessWithLogonW as %s: %v", a.name, st.err)
+	}
+	pi := st.pi
+	t.Logf("startAs: the child started, process %d", pi.ProcessId)
 	_ = windows.CloseHandle(pi.Thread)
 	ended := make(chan uint32, 1)
 	go func() {
@@ -333,15 +371,26 @@ func startAs(t *testing.T, a secondAccount, mode string, vars ...string) *child 
 		}
 		ended <- code
 	}()
-	bound, cancel := context.WithTimeout(t.Context(), childBound)
-	deadline, _ := bound.Deadline()
 	t.Cleanup(func() {
-		cancel()
 		_ = windows.TerminateProcess(pi.Process, 1)
 		<-ended
 		_ = windows.CloseHandle(pi.Process)
 	})
 	return &child{ended: ended, said: said, late: bound.Done(), deadline: deadline}
+}
+
+// logon is CreateProcessWithLogonW as user, of domain, with the password pass, starting app with
+// the command line line, the environment block block and the folder wd, with no window and no
+// profile loaded, and gives the process and its first thread, which the caller closes.
+func logon(user, domain *uint16, pass []uint16, app *uint16, line, block []uint16, wd *uint16) (windows.ProcessInformation, error) {
+	var si windows.StartupInfo
+	si.Cb = uint32(unsafe.Sizeof(si))
+	var pi windows.ProcessInformation
+	const flags = windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_NO_WINDOW
+	if ok, _, err := createProcessWithLogon.Call(uintptr(unsafe.Pointer(user)), uintptr(unsafe.Pointer(domain)), uintptr(unsafe.Pointer(&pass[0])), 0, uintptr(unsafe.Pointer(app)), uintptr(unsafe.Pointer(&line[0])), flags, uintptr(unsafe.Pointer(&block[0])), uintptr(unsafe.Pointer(wd)), uintptr(unsafe.Pointer(&si)), uintptr(unsafe.Pointer(&pi))); ok&0xffffffff == 0 { //nolint:gosec // G103: a proc x/sys does not wrap takes its pointers as uintptr, as peer's own does
+		return windows.ProcessInformation{}, err
+	}
+	return pi, nil
 }
 
 // result says what the child's exit code means, with what the child wrote where it failed.

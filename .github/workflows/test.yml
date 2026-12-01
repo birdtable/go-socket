@@ -132,6 +132,9 @@ jobs:
           if [ "$code" != 0 ] || [ "$failed" != 0 ] || [ "$passed" = 0 ]; then
             echo "go test exited $code"
             CGO_ENABLED=0 go run ./internal/cmd/testred "$j" || echo "internal/cmd/testred could not read $j"
+            # go test's -timeout panic, with every goroutine's stack: test2json files it under
+            # whichever test wrote last, which may be one that passed, so testred may not show it.
+            jq -j 'select(.Action == "output") | .Output' "$j" | tr -d '\r' | sed -n '/^panic: test timed out/,$p' | head -n 600
             red=1
           fi
           if [ "$skipped" != 0 ]; then
