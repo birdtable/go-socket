@@ -309,9 +309,9 @@ func TestTheVersionCheckRefusesAnythingButOneTag(t *testing.T) {
 
 // TestATestMemberIsJudgedByHatchTests runs test, as Taskfile.yml has it, in a module of its own
 // beside a copy of the Taskfile and hatch's modfile: one whose test fails, one
-// whose test skips, one with no test, and one whose test passes, for each tier. release's run is
-// test-release's: the copy's test takes TIER release, which test-release sets, as test-release is
-// internal and no caller runs it alone. Each but the pass is red: the run names hatch's exit and
+// whose test skips, one with no test, and one whose test passes, for test's own tier;
+// TestAReleaseMemberIsJudgedByHatchTests runs the same four for release's (judgedByHatchTests).
+// Each but the pass is red: the run names hatch's exit and
 // the files it kept under build/, and the json kept ends in hatch's verdict, red
 // for the reason the row has, and the run's own output names what made it red, by
 // internal/cmd/testred: the failed test and its message, or that the stream names none. Where
@@ -326,74 +326,97 @@ func TestTheVersionCheckRefusesAnythingButOneTag(t *testing.T) {
 // windows-11-arm and macos-latest; or a pass leaves a file a run a day.
 func TestATestMemberIsJudgedByHatchTests(t *testing.T) {
 	t.Parallel()
+	judgedByHatchTests(t, "test")
+}
+
+// TestAReleaseMemberIsJudgedByHatchTests is TestATestMemberIsJudgedByHatchTests's four rows for
+// release's run, test-release's: the copy's test takes TIER release, which test-release sets, as
+// test-release is internal and no caller runs it alone. It runs in release, which runs it on every
+// system a tag claims before the tag; test's tier skips it, as its own rows hold the same verdicts
+// of hatch's for each pull request, and each row starts a whole run of test, eight of which were
+// the most of the root package's time on a 4-core Windows runner.
+//
+// What it costs when this fails: release passes on a skipped test, or on none, or a red release
+// run leaves nothing to say why, as a red release-tier job named no test on go-socket's run
+// 46583124322.
+func TestAReleaseMemberIsJudgedByHatchTests(t *testing.T) {
+	t.Parallel()
+	judgedByHatchTests(t, "release")
+}
+
+// judgedByHatchTests runs TestATestMemberIsJudgedByHatchTests's four rows for tier, test or
+// release, each as a parallel subtest of t.
+func judgedByHatchTests(t *testing.T, tier string) {
+	t.Helper()
 	bin := taskBin(t)
 	gomod, err := os.ReadFile("go.mod")
 	if err != nil {
 		t.Fatal(err)
 	}
 	goLine, _, _ := strings.Cut(string(gomod)[strings.Index(string(gomod), "\ngo ")+1:], "\n")
-	taskfile, err := os.ReadFile("Taskfile.yml")
+	raw, err := os.ReadFile("Taskfile.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := map[string]string{"test": string(taskfile), "release": testAsRelease(t, string(taskfile))}
-	for _, tier := range []string{"test", "release"} {
-		through := tier == "release" || testThroughTestexec
-		for _, c := range []struct {
-			name, file string
-			// verdict is the end of hatch's last line on a red run, empty on a pass.
-			verdict string
-		}{
-			{"a test that fails", `func TestPress(t *testing.T) { t.Fatal("the fuser is cold") }`, `: red, tests failed`},
-			{"a test that skips", `func TestPress(t *testing.T) { t.Skip("the fuser is cold") }`, `: red, 1 skipped: example.invalid/kiosk.TestPress`},
-			{"no test", `var _ = testing.Short`, `: red, no tests ran`},
-			{"a test that passes", `func TestPress(t *testing.T) { t.Log("warm") }`, ``},
-		} {
-			t.Run(tier+", "+c.name, func(t *testing.T) {
-				t.Parallel()
-				dir := t.TempDir()
-				if err := os.WriteFile(filepath.Join(dir, "Taskfile.yml"), []byte(files[tier]), 0o600); err != nil {
+	taskfile := string(raw)
+	if tier == "release" {
+		taskfile = testAsRelease(t, taskfile)
+	}
+	through := tier == "release" || testThroughTestexec
+	for _, c := range []struct {
+		name, file string
+		// verdict is the end of hatch's last line on a red run, empty on a pass.
+		verdict string
+	}{
+		{"a test that fails", `func TestPress(t *testing.T) { t.Fatal("the fuser is cold") }`, `: red, tests failed`},
+		{"a test that skips", `func TestPress(t *testing.T) { t.Skip("the fuser is cold") }`, `: red, 1 skipped: example.invalid/kiosk.TestPress`},
+		{"no test", `var _ = testing.Short`, `: red, no tests ran`},
+		{"a test that passes", `func TestPress(t *testing.T) { t.Log("warm") }`, ``},
+	} {
+		t.Run(tier+", "+c.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "Taskfile.yml"), []byte(taskfile), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{
+				filepath.Join("tools", "hatch.mod"),
+				filepath.Join("tools", "hatch.sum"),
+				filepath.Join("internal", "cmd", "testexec", "main.go"),
+				filepath.Join("internal", "cmd", "testexec", "run.go"),
+				filepath.Join("internal", "cmd", "testred", "main.go"),
+				filepath.Join("internal", "cmd", "testred", "run.go"),
+			} {
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700); err != nil {
 					t.Fatal(err)
 				}
-				for _, name := range []string{
-					filepath.Join("tools", "hatch.mod"),
-					filepath.Join("tools", "hatch.sum"),
-					filepath.Join("internal", "cmd", "testexec", "main.go"),
-					filepath.Join("internal", "cmd", "testexec", "run.go"),
-					filepath.Join("internal", "cmd", "testred", "main.go"),
-					filepath.Join("internal", "cmd", "testred", "run.go"),
-				} {
-					if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700); err != nil {
-						t.Fatal(err)
-					}
-					if err := copyFile(name, filepath.Join(dir, name)); err != nil {
-						t.Fatal(err)
-					}
+				if err := copyFile(name, filepath.Join(dir, name)); err != nil {
+					t.Fatal(err)
 				}
-				copyGate(t, dir)
-				for name, text := range map[string]string{
-					"go.mod":    "module example.invalid/kiosk\n\n" + goLine + "\n",
-					"k_test.go": "package kiosk\n\nimport \"testing\"\n\n" + c.file + "\n",
-				} {
-					if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
-						t.Fatal(err)
-					}
+			}
+			copyGate(t, dir)
+			for name, text := range map[string]string{
+				"go.mod":    "module example.invalid/kiosk\n\n" + goLine + "\n",
+				"k_test.go": "package kiosk\n\nimport \"testing\"\n\n" + c.file + "\n",
+			} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+					t.Fatal(err)
 				}
-				cmd := goTask(t, bin, "--silent", "test")
-				cmd.Dir = dir
-				isolate(cmd)
-				cmd.Env = quickExit(cmd.Env)
-				out, err := cmd.CombinedOutput()
-				kept, _ := filepath.Glob(filepath.Join(dir, "build", "*"))
-				if c.verdict == "" {
-					if err != nil || len(kept) != 0 {
-						t.Fatalf("task test: %v, kept %q, and want a pass that keeps nothing:\n%s", err, kept, out)
-					}
-					return
+			}
+			cmd := goTask(t, bin, "--silent", "test")
+			cmd.Dir = dir
+			isolate(cmd)
+			cmd.Env = quickExit(cmd.Env)
+			out, err := cmd.CombinedOutput()
+			kept, _ := filepath.Glob(filepath.Join(dir, "build", "*"))
+			if c.verdict == "" {
+				if err != nil || len(kept) != 0 {
+					t.Fatalf("task test: %v, kept %q, and want a pass that keeps nothing:\n%s", err, kept, out)
 				}
-				keptRed(t, dir, out, err, c.verdict, through)
-			})
-		}
+				return
+			}
+			keptRed(t, dir, out, err, c.verdict, through)
+		})
 	}
 }
 
@@ -562,7 +585,8 @@ const gateTest = `(?m)^task: \[([a-z-]+)\] go run \./internal/cmd/gate test -tie
 // TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne holds the flags and the skip each
 // tier's race tests run with, from go-task's dry run of the two tiers, which runs
 // nothing. test's own run has neither -count=1 nor -shuffle, either of which stops Go caching a
-// package's pass, and skips release-tests' one and the one test over 1 s that guards no fail-open,
+// package's pass, and skips release-tests' one, the one test over 1 s that guards no fail-open,
+// and the rows of release's run that TestATestMemberIsJudgedByHatchTests holds for test's,
 // each by its function's own name. release's test-release has -count=1 and -shuffle=on and skips
 // release-tests' one alone. test's own run adds atexit_sleep_ms=0 to GORACE, and release's
 // test-release adds nothing, so it keeps the race detector's pause at exit. Each hands its option
@@ -733,7 +757,7 @@ func TestWarmBuildsAndRunsNothing(t *testing.T) {
 // function's own name. test.yml's go test skips the same, as
 // TestCISkipsWhatTheTestTierLeavesToRelease holds.
 func testTierSkip() string {
-	return "^(" + funcName(TestTheVersionCheckRefusesAnythingButOneTag) + "|" + funcName(TestWarmBuildsAndRunsNothing) + ")$"
+	return "^(" + funcName(TestTheVersionCheckRefusesAnythingButOneTag) + "|" + funcName(TestWarmBuildsAndRunsNothing) + "|" + funcName(TestAReleaseMemberIsJudgedByHatchTests) + ")$"
 }
 
 // funcName is the name of f, a test function of this package, read from the function itself, so a

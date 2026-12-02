@@ -134,7 +134,7 @@ jobs:
           # The tests the test tier leaves to release, as the Taskfile's test task skips them:
           # release-tier.yml runs them on every system a tag claims, and this run is the tier's,
           # held to its line. TestCISkipsWhatTheTestTierLeavesToRelease holds the two to one.
-          skip='^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing)$'
+          skip='^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing|TestAReleaseMemberIsJudgedByHatchTests)$'
           rc=0
           start=$SECONDS
           go test -json $race -shuffle=on -count=1 ./... -skip "$skip" > "$RUNNER_TEMP/test.json" \
