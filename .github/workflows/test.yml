@@ -107,7 +107,9 @@ jobs:
           # Untimed, the cold build first: each package's test binary, built as the run below
           # builds it and run by nobody, so the time below is the tests', as a tier on a warm
           # machine spends it. Then what the Taskfile's warm builds for the tests that build in
-          # their turn: hatch and go-task through go tool -n, which caches each build; taskBin's
+          # their turn: hatch, go-task and gitleaks through go tool -n, which caches each build
+          # (gitleaks for the secrets task, which TestSecretsFailsWhereTheTreeHasNoHistoryOfItsOwn
+          # runs in four subtests at once, each building it cold beside the others); taskBin's
           # go install of go-task, whose link Go caches apart; and the module for linux and for
           # each port SYSTEMS leaves out, through the gate's ports step, the builds
           # TestLintReadsEverySystemTheModuleBuildsFor makes. Without them the run below holds
@@ -119,6 +121,7 @@ jobs:
             go test $race -c -o "$RUNNER_TEMP/warm/" ./... &&
               go tool -modfile=tools/hatch.mod -n hatch &&
               go tool -modfile=tools/task.mod -n task &&
+              go tool -modfile=tools/gitleaks.mod -n gitleaks &&
               GOBIN="$RUNNER_TEMP/warm-bin" go install -modfile=tools/task.mod \
                 github.com/go-task/task/v3/cmd/task &&
               CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go list -export -deps ./... > /dev/null &&
