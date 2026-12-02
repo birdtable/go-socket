@@ -340,7 +340,10 @@ tasks:
       # over 1 s that guard no fail-open: TestWarmBuildsAndRunsNothing.
       # A second was once skipped too, the failed member's kept output, which is now
       # TestATestMemberIsJudgedByHatchTests: it holds that a skip or a run with no
-      # test is red, a fail-open guard, so test runs it. The skip is named here,
+      # test is red, a fail-open guard, so test runs it. Its rows for release's run,
+      # TestAReleaseMemberIsJudgedByHatchTests, are release's own: each starts a whole
+      # run of test, and test's rows hold the same verdicts, so test skips them and
+      # release runs them before every tag. The skip is named here,
       # not made by -short in the test, as a t.Skip would want a row of its own in
       # .golangci.yml's skip list, which only shrinks. A test
       # the skip pattern names is not run, so it is no skip to hatch's any-skipped.
@@ -401,7 +404,7 @@ tasks:
       - cmd: &test-run >-
           go run ./internal/cmd/gate test -tier '{{.TIER}}' -os '{{OS}}'
           -flags '{{if eq .TIER "release"}}-count=1 -shuffle=on{{end}}'
-          -skip '{{if eq .TIER "release"}}^TestTheVersionCheckRefusesAnythingButOneTag${{else}}^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing)${{end}}'
+          -skip '{{if eq .TIER "release"}}^TestTheVersionCheckRefusesAnythingButOneTag${{else}}^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing|TestAReleaseMemberIsJudgedByHatchTests)${{end}}'
           -gorace '{{if eq .TIER "test"}}atexit_sleep_ms=0{{end}}'
           -other 'TestASecondAccountThePipeDoesNotListIsRefusedAtTheDial|TestPeerOfAPipeIsASecondAccountsSIDBeforeAByteIsRead|TestPeerOfTheDiallingSideIsASecondAccountThatOwnsThePipe'
           -- {{.HATCH}} tests --timeout {{if eq .TIER "release"}}18m30s{{else}}9m30s{{end}} --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -timeout={{if eq .TIER "release"}}18m{{else}}9m{{end}} ./...

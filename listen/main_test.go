@@ -26,11 +26,23 @@ func TestMain(m *testing.M) {
 	if os.Getenv(activatedChildEnv) == "1" || os.Getenv(umaskChildEnv) == "1" {
 		os.Exit(m.Run())
 	}
-	code, err := testkit.Main(m)
+	code, err := testkit.Main(sharing{m})
 	if err != nil {
 		panic(err)
 	}
 	os.Exit(testkit.NoLeaks(code))
+}
+
+// sharing runs the package's tests as m runs them, then ends what they shared (endShell), so it is
+// gone before testkit.Main puts back the environment it was started in and removes its folders,
+// and before NoLeaks looks for what is left running.
+type sharing struct{ m *testing.M }
+
+// Run runs the tests, ends what they shared, and answers the tests' code.
+func (s sharing) Run() int {
+	code := s.m.Run()
+	endShell()
+	return code
 }
 
 // What it costs when this fails: a test reads or writes the person's own home, temp folder or

@@ -106,16 +106,59 @@ jobs:
           echo "${why:-with -race}" > "$RUNNER_TEMP/race"
           # Untimed, the cold build first: each package's test binary, built as the run below
           # builds it and run by nobody, so the time below is the tests', as a tier on a warm
-          # machine spends it. A build that fails here fails go test below, which names it.
+          # machine spends it. Then what the Taskfile's warm builds for the tests that build in
+          # their turn: hatch, go-task and gitleaks through go tool -n, which caches each build
+          # (gitleaks for the secrets task, which TestSecretsFailsWhereTheTreeHasNoHistoryOfItsOwn
+          # runs in four subtests at once, each building it cold beside the others); taskBin's
+          # go install of go-task, whose link Go caches apart; and the module for linux and for
+          # each port SYSTEMS leaves out, through the gate's ports step, the builds
+          # TestLintReadsEverySystemTheModuleBuildsFor makes. Without them the run below holds
+          # their cold builds, and every test beside one waits on its cores.
+          # A build that fails here fails go test below, which names it.
+          systems=$(awk '/^  SYSTEMS: / { sub(/^  SYSTEMS: /, ""); print; exit }' Taskfile.yml)
           warm="an untimed build"
-          if ! go test $race -c -o "$RUNNER_TEMP/warm/" ./... > "$RUNNER_TEMP/warm.log" 2>&1; then
+          if ! {
+            go test $race -c -o "$RUNNER_TEMP/warm/" ./... &&
+              go tool -modfile=tools/hatch.mod -n hatch &&
+              go tool -modfile=tools/task.mod -n task &&
+              go tool -modfile=tools/gitleaks.mod -n gitleaks &&
+              GOBIN="$RUNNER_TEMP/warm-bin" go install -modfile=tools/task.mod \
+                github.com/go-task/task/v3/cmd/task &&
+              CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go list -export -deps ./... > /dev/null &&
+              go run ./internal/cmd/gate ports $systems
+          } > "$RUNNER_TEMP/warm.log" 2>&1; then
             echo "the untimed build failed; go test below names why"
             warm="a failed untimed build, so its time holds a cold build"
           fi
           echo "$warm" > "$RUNNER_TEMP/warm.said"
+          # The tests the test tier leaves to release, as the Taskfile's test task skips them:
+          # release-tier.yml runs them on every system a tag claims, and this run is the tier's,
+          # held to its line. TestCISkipsWhatTheTestTierLeavesToRelease holds the two to one,
+          # the pieces below read in order as one pattern, each line under 100 characters.
+          skip='^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing'
+          skip+='|TestAReleaseMemberIsJudgedByHatchTests)$'
+          # On macOS alone, the tests below are left to release too: the root package's that
+          # start a tier, hook or tool, and listen's two race guards, their rounds whole. Each
+          # takes more of darwin's 15 s line than it has; release-tier.yml's macos-latest job
+          # runs them before every tag, and Linux and Windows run them on every pull request.
+          # TestDarwinsRunLeavesItsListToRelease holds the pieces, read in order, to darwinOnly.
+          if [ "$RUNNER_OS" = macOS ]; then
+            darwin='^(TestEachTierEndsInItsBudget'
+            darwin+='|TestTheSecondAccountTestsAreLeftOutOffCIAlone'
+            darwin+='|TestTheRaceTestsRaceWhereGoHasARaceDetector'
+            darwin+='|TestHooksRunsTheHookAsTheTreeHasItAtTheNextPush'
+            darwin+='|TestAMemberKilledBeforeItsStampRunsAgain'
+            darwin+='|TestATestMemberIsJudgedByHatchTests'
+            darwin+='|TestSecretsFailsWhereTheTreeHasNoHistoryOfItsOwn'
+            darwin+='|TestTheBudgetHoldsEachTier'
+            darwin+='|TestListenNeverTakesAnotherProgramsSocketForItsOwn'
+            darwin+='|TestARunBeforesSocketAndAProgramThatUnlinksFirstNeverBothListen)$'
+            skip="$skip|$darwin"
+          fi
           rc=0
           start=$SECONDS
-          go test -json $race -shuffle=on -count=1 ./... > "$RUNNER_TEMP/test.json" || rc=$?
+          go test -json $race -shuffle=on -count=1 ./... -skip "$skip" > "$RUNNER_TEMP/test.json" \
+            || rc=$?
           echo "$((SECONDS - start))" > "$RUNNER_TEMP/test.seconds"
           echo "$rc" > "$RUNNER_TEMP/test.code"
           exit "$rc"
@@ -137,7 +180,8 @@ jobs:
           "deleted the second account $name"
       # Counts the passed, failed and skipped tests and subtests, writes them to the job summary
       # and the log with go test's time, each package's against the line and the ten slowest
-      # tests', and fails if go test failed, any test failed or was skipped, or none passed.
+      # tests', and fails if go test failed, any test failed or was skipped, none passed, or any
+      # package took longer than the line.
       # A red run is named by internal/cmd/testred, as the tiers name theirs: each failed test,
       # test that never ended (the one go test's -timeout stopped, whose panic names no test as
       # failed), failed package and failed build, with its output.
@@ -158,9 +202,10 @@ jobs:
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
           # The time go test took, each package's against the line, and the ten slowest tests,
-          # subtests apart, so what spends a run's time is read from the run itself. The line is
-          # 75% of the tier budget: 45 s of 60 s on Linux and Windows, and darwin's 15 s budget as
-          # it stands. Nothing fails on it yet: that step comes with the cuts.
+          # a subtest as its own, so what spends a run's time is read from the run itself: a
+          # test's own time leaves out its parallel subtests', which run once it returns. The line
+          # is 75% of the tier budget: 45 s of 60 s on Linux and Windows, and darwin's 15 s budget
+          # as it stands. A package over the line fails the run, below.
           cap=45; capped="75% of the 60 s budget"
           if [ "$RUNNER_OS" = macOS ]; then cap=15; capped="darwin's budget as it stands"; fi
           # Seconds to two places, and each package over or under the line.
@@ -169,22 +214,83 @@ jobs:
             echo
             took=$(cat "$RUNNER_TEMP/test.seconds" 2>/dev/null || echo unread)
             warm=$(cat "$RUNNER_TEMP/warm.said" 2>/dev/null || echo "a build it did not report")
-            echo "go test took $took s, after $warm. The line is $cap s, $capped."
+            echo "go test took $took s, after $warm. The line is $cap s, $capped." |
+              tee "$RUNNER_TEMP/took.said"
             echo "The packages, slowest first, in seconds, against the line:"
             echo '```'
             jq -s -r '[.[] | select(.Test == null and (.Action == "pass" or .Action == "fail")
                 and .Elapsed != null)] | sort_by(-.Elapsed) | .[]
                 | "\(.Elapsed)\t\(.Action)\t\(.Package)"' "$j" | two |
               awk -F'\t' -v OFS='\t' -v cap="$cap" \
-                '{ print $1, ($1 > cap ? "over" : "under"), $2, $3 }'
+                '{ print $1, ($1 > cap ? "over" : "under"), $2, $3 }' |
+              tee "$RUNNER_TEMP/packages.tsv"
             echo '```'
-            echo "The ten slowest tests, subtests apart, in seconds:"
+            echo "The ten slowest tests, a subtest as its own, in seconds:"
             echo '```'
-            jq -s -r '[.[] | select(.Test != null and (.Test | contains("/") | not)
-                and (.Action == "pass" or .Action == "fail"))] | sort_by(-.Elapsed) | .[:10][]
-                | "\(.Elapsed)\t\(.Package)\t\(.Test)"' "$j" | two
+            jq -s -r '[.[] | select(.Test != null and (.Action == "pass" or .Action == "fail"))]
+                | sort_by(-.Elapsed) | .[:10][]
+                | "\(.Elapsed)\t\(.Package)\t\(.Test)"' "$j" | two |
+              tee "$RUNNER_TEMP/slowest.tsv"
+            echo '```'
+            # Where each package over the line spent it, from its own events' times, in seconds
+            # after its first: its first test's start, its last test's end, its own end, and its
+            # top-level tests' time summed. An end long after the last test's is time the
+            # package spent with no test running, which no test's own time shows.
+            echo "Each package over the line, in seconds after its start:"
+            echo '```'
+            jq -s -r --argjson cap "$cap" '
+              def at: .Time | capture("T(?<h>[0-9]+):(?<m>[0-9]+):(?<s>[0-9.]+)")
+                | (.h | tonumber) * 3600 + (.m | tonumber) * 60 + (.s | tonumber);
+              def two: . * 100 | round / 100;
+              def ended: .Action == "pass" or .Action == "fail" or .Action == "skip";
+              [.[] | select(.Time != null and .Package != null)] | group_by(.Package)[]
+              | . as $p | ([$p[] | select(.Test == null and ended)][0]) as $end
+              | select($end != null and ($end.Elapsed // 0) > $cap)
+              | ([$p[] | at] | min) as $t0
+              | ([$p[] | select(.Test != null and .Action == "run") | at] | min) as $run
+              | ([$p[] | select(.Test != null and ended) | at] | max) as $last
+              | ([$p[] | select(.Test != null and (.Test | contains("/") | not) and ended)
+                  | .Elapsed // 0] | add) as $sum
+              | "\($end.Package)\tfirst test \(($run - $t0) | two)"
+                + "\tlast test end \(($last - $t0) | two)\tend \((($end | at) - $t0) | two)"
+                + "\ttop-level tests summed \($sum | two)"' "$j" | tr -d '\r' |
+              tee "$RUNNER_TEMP/spent.tsv"
+            echo '```'
+            # Every test over 1 s in a package over the line, a subtest as its own, slowest
+            # first: the ten slowest may all be another package's, and a cut wants every test
+            # that spends the time.
+            echo "Every test over 1 s in a package over the line, in seconds:"
+            echo '```'
+            jq -s -r --argjson cap "$cap" '
+              [.[] | select(.Test == null and (.Action == "pass" or .Action == "fail")
+                and (.Elapsed // 0) > $cap) | .Package] as $over
+              | [.[] | select(.Test != null and (.Action == "pass" or .Action == "fail")
+                  and (.Elapsed // 0) > 1 and (.Package as $p | $over | index($p)))]
+              | sort_by(-.Elapsed) | .[]
+              | "\(.Elapsed)\t\(.Package)\t\(.Test)"' "$j" | two |
+              tee "$RUNNER_TEMP/over1.tsv"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+          # The same lists as notices, so the check run's annotations hold them and they read
+          # with no log: one a list, since a step keeps ten notices and the packages may be
+          # more, and the third and fourth only where a package is over the line. Each line is
+          # joined by an encoded newline, and % encoded first.
+          enc() {
+            tr -d '\r' | awk '{ gsub(/%/, "%25"); gsub(/\t/, " ");
+              printf "%s%s", (NR > 1 ? "%0A" : ""), $0 }'
+          }
+          echo "::notice title=go test against the line::$(cat "$RUNNER_TEMP/took.said" \
+            "$RUNNER_TEMP/packages.tsv" 2>/dev/null | enc)"
+          echo "::notice title=the ten slowest tests::$(cat "$RUNNER_TEMP/slowest.tsv" \
+            2>/dev/null | enc)"
+          if [ -s "$RUNNER_TEMP/spent.tsv" ]; then
+            echo "::notice title=where each package over the line spent it::$(enc \
+              < "$RUNNER_TEMP/spent.tsv")"
+          fi
+          if [ -s "$RUNNER_TEMP/over1.tsv" ]; then
+            echo "::notice title=every test over 1 s in a package over the line::$(enc \
+              < "$RUNNER_TEMP/over1.tsv")"
+          fi
           jq -j 'select(.Action == "build-output") | .Output' "$j"
           red=0
           code=$(cat "$RUNNER_TEMP/test.code" 2>/dev/null || echo unread)
@@ -202,6 +308,17 @@ jobs:
           if [ "$skipped" != 0 ]; then
             echo "skipped, which this workflow allows none of:"
             jq -r 'select(.Test != null and .Action == "skip") | .Package + " " + .Test' "$j"
+            red=1
+          fi
+          # A package over the line fails the run, whatever its tests said: the line is the tier's
+          # time on a warm machine, and a run that read no package's time is read as over it.
+          if [ ! -s "$RUNNER_TEMP/packages.tsv" ]; then
+            echo "no package's time was read, so none is known to be under the line"
+            red=1
+          elif awk -F'\t' '$2 == "over" { n++ } END { exit (n == 0) }' "$RUNNER_TEMP/packages.tsv"
+          then
+            echo "over the line of $cap s, $capped, which fails the run:"
+            awk -F'\t' '$2 == "over" { print $1 " s " $4 }' "$RUNNER_TEMP/packages.tsv"
             red=1
           fi
           exit "$red"

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -108,49 +109,166 @@ func rights(s string) (uint32, error) {
 	return all, nil
 }
 
-// readBack is the account PowerShell runs as, by its SID, and the owner
-// ("O:" and a SID) and access list ("D:" on) of the pipe at name, as SDDL
-// writes them, read with the system's own tools and not with listen's: .NET's
-// NamedPipeClientStream dials the pipe, and GetAccessControl reads its
-// security descriptor from that handle, so name must be accepting, and
-// holding what it accepts. Only standard output is read: Windows PowerShell
-// writes progress to standard error as CLIXML on an account's first run, and
-// progress is turned off besides. Get-Acl
-// cannot read a pipe: Windows PowerShell's file provider says \\.\pipe\ and a
-// name does not exist.
-func readBack(t *testing.T, name string) (me, owner, dacl string) {
-	t.Helper()
-	const script = `$ErrorActionPreference = 'Stop'
+// shellScript is what the package's one Windows PowerShell runs: a line at a time from its
+// standard input, the pipe tests' asks, each answered with one line on its standard output, "ok"
+// and the answer's words, or "error" and why. "read" and a pipe's short name dials that pipe with
+// .NET's NamedPipeClientStream, reads its security descriptor from that handle with
+// GetAccessControl, and answers the account PowerShell runs as, by its SID from Windows' own
+// identity, the owner ("O:" and a SID) and the access list ("D:" on), as SDDL writes them. "hold"
+// makes a NamedPipeServerStream of one instance at the name, and "free" closes it. Its input's end
+// ends it, closing what it holds. Progress is off, and only standard output is read: Windows
+// PowerShell writes progress to standard error as CLIXML on an account's first run. Get-Acl cannot
+// read a pipe: Windows PowerShell's file provider says \\.\pipe\ and a name does not exist. It
+// names no cmdlet, New-Object neither, only .NET's types and the language: a cmdlet is found by
+// Windows PowerShell's module analysis, whose cache is in LOCALAPPDATA, the tests' own and empty
+// at each run, so a first cmdlet may read every module on the path, of which a GitHub Windows
+// runner has many.
+const shellScript = `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$pipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', $env:GO_SOCKET_PIPE, [System.IO.Pipes.PipeDirection]::InOut)
-try {
-  $pipe.Connect(10000)
-  $acl = $pipe.GetAccessControl()
-  $acl.GetSecurityDescriptorSddlForm('Owner')
-  $acl.GetSecurityDescriptorSddlForm('Access')
-} finally {
+$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$held = @{}
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  $verb, $name = $line -split ' ', 2
+  try {
+    switch ($verb) {
+      'read' {
+        $pipe = [System.IO.Pipes.NamedPipeClientStream]::new('.', $name, [System.IO.Pipes.PipeDirection]::InOut)
+        try {
+          $pipe.Connect(10000)
+          $acl = $pipe.GetAccessControl()
+          $said = 'ok ' + $me + ' ' + $acl.GetSecurityDescriptorSddlForm('Owner') + ' ' + $acl.GetSecurityDescriptorSddlForm('Access')
+        } finally {
+          $pipe.Dispose()
+        }
+      }
+      'hold' {
+        $held[$name] = [System.IO.Pipes.NamedPipeServerStream]::new($name, [System.IO.Pipes.PipeDirection]::InOut, 1)
+        $said = 'ok'
+      }
+      'free' {
+        $held[$name].Dispose()
+        $held.Remove($name)
+        $said = 'ok'
+      }
+      default {
+        $said = 'error no such ask: ' + $line
+      }
+    }
+  } catch {
+    $said = 'error ' + ($_.Exception.Message -replace '\s+', ' ')
+  }
+  [Console]::Out.WriteLine($said)
+  [Console]::Out.Flush()
+}
+foreach ($pipe in $held.Values) {
   $pipe.Dispose()
 }`
+
+// shell is the one Windows PowerShell the package's tests share, started by the first that asks
+// (powerShell) and ended once they are all done (endShell), before testkit.Main puts the
+// environment it was started in back. A start of Windows PowerShell costs seconds on a loaded
+// runner, tens of them on GitHub's Windows runners, and every pipe read-back and the squatter paid
+// one; the reads stay .NET's and the squatter another process, as each test says.
+type shell struct {
+	once  sync.Once
+	mu    sync.Mutex // one ask at a time, its line and its answer
+	cmd   *exec.Cmd
+	in    io.WriteCloser
+	out   *bufio.Reader
+	errs  strings.Builder // standard error, read only once the shell has exited
+	err   error           // why the shell did not start, or why it is gone
+	ended bool
+}
+
+// shared is the package's one Windows PowerShell.
+var shared shell //nolint:gochecknoglobals // one process every test of the package shares, which no test can hand another
+
+// powerShell is the package's one Windows PowerShell, started at the first ask with the
+// environment the tests run in. It outlives the test that started it, so its context is that
+// test's without the test's end: endShell ends it.
+func powerShell(t *testing.T) *shell {
+	t.Helper()
+	shared.once.Do(func() {
+		cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", shellScript)
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			shared.err = err
+			return
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			shared.err = err
+			return
+		}
+		cmd.Stderr = &shared.errs
+		if err := cmd.Start(); err != nil {
+			shared.err = fmt.Errorf("the package's Windows PowerShell did not start: %w", err)
+			return
+		}
+		shared.cmd, shared.in, shared.out = cmd, in, bufio.NewReader(out)
+	})
+	return &shared
+}
+
+// ask has the shell do line, one of shellScript's asks, and answers the words after its "ok". A
+// shell that answers "error", or is gone, fails t, and a shell that is gone stays gone.
+func (s *shell) ask(t *testing.T, line string) []string {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		t.Fatal(s.err)
+	}
+	var said string
+	_, err := io.WriteString(s.in, line+"\n")
+	if err == nil {
+		said, err = s.out.ReadString('\n')
+	}
+	if err != nil {
+		s.end()
+		s.err = fmt.Errorf("the package's Windows PowerShell, asked %q, is gone (%w):\n%s", line, err, s.errs.String())
+		t.Fatal(s.err)
+	}
+	words := strings.Fields(said)
+	if len(words) == 0 || words[0] != "ok" {
+		t.Fatalf("Windows PowerShell, asked %q, said %q", line, strings.TrimSpace(said))
+	}
+	return words[1:]
+}
+
+// end closes the shell's input, which ends its loop, and waits for it to exit, once; s.mu is held.
+func (s *shell) end() {
+	if s.cmd == nil || s.ended {
+		return
+	}
+	s.ended = true
+	_ = s.in.Close()
+	_ = s.cmd.Wait()
+}
+
+// endShell ends the package's one Windows PowerShell, if a test started it: TestMain's run of the
+// tests does, once they are all done.
+func endShell() {
+	shared.mu.Lock()
+	defer shared.mu.Unlock()
+	shared.end()
+}
+
+// readBack is the account Windows PowerShell runs as, by its SID, and the owner ("O:" and a SID)
+// and access list ("D:" on) of the pipe at name, as SDDL writes them, read with the system's own
+// tools and not with listen's: the package's one Windows PowerShell reads them (shellScript), so
+// name must be accepting, and holding what it accepts.
+func readBack(t *testing.T, name string) (me, owner, dacl string) {
+	t.Helper()
 	short, ok := strings.CutPrefix(name, pipePrefix)
 	if !ok {
 		t.Fatalf("%s is not a pipe's name", name)
 	}
-	cmd := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
-	cmd.Env = append(os.Environ(), "GO_SOCKET_PIPE="+short)
-	out, err := cmd.Output()
-	if err != nil {
-		var stderr []byte
-		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-			stderr = exit.Stderr
-		}
-		t.Fatalf("the pipe's access list could not be read (%v):\n%s\n%s", err, out, stderr)
+	said := powerShell(t).ask(t, "read "+short)
+	if len(said) != 3 {
+		t.Fatalf("Windows PowerShell said %q, and want the account, the owner and the list", said)
 	}
-	lines := strings.Fields(string(out))
-	if len(lines) != 3 {
-		t.Fatalf("PowerShell said %d lines, and want the account, the owner and the list:\n%s", len(lines), out)
-	}
-	return lines[0], lines[1], lines[2]
+	return said[0], said[1], said[2]
 }
 
 // fullSID is who, a SID as SDDL writes it, as the full S-1-... string. SDDL writes some SIDs by
@@ -469,8 +587,8 @@ func TestAPipeAlreadyAtTheNameIsRefusedWithErrHeld(t *testing.T) {
 // NamedPipeServerStream does by default, is refused with ErrHeld and never
 // joined: Windows answers the first server end's FILE_CREATE there with
 // ERROR_PIPE_BUSY, its one instance being made, and not ERROR_ACCESS_DENIED.
-// The squatter is another process, Windows PowerShell, and the name is free
-// once it exits.
+// The squatter is another process, the package's Windows PowerShell
+// (shellScript's "hold"), and the name is free once it closes its end.
 //
 // What it costs when this fails: a program finds its name held by a squatter
 // and is told something other than ErrHeld, so a caller that waits out or
@@ -479,40 +597,14 @@ func TestAOneInstancePipeAtTheNameIsRefusedWithErrHeld(t *testing.T) {
 	t.Parallel()
 	name := local(t)
 	short := strings.TrimPrefix(name, pipePrefix)
-	const script = `$ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
-$pipe = New-Object System.IO.Pipes.NamedPipeServerStream($env:GO_SOCKET_PIPE, [System.IO.Pipes.PipeDirection]::InOut, 1)
-try {
-  [Console]::Out.WriteLine('made')
-  [Console]::Out.Flush()
-  [void][Console]::In.ReadLine()
-} finally {
-  $pipe.Dispose()
-}`
-	cmd := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
-	cmd.Env = append(os.Environ(), "GO_SOCKET_PIPE="+short)
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	said, _ := bufio.NewReader(stdout).ReadString('\n')
-	if strings.TrimSpace(said) != "made" {
-		// stderr is read once PowerShell is gone, so exec's copier is done
-		// writing it.
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		t.Fatalf("PowerShell said %q, and want made: %s", said, stderr.String())
-	}
+	ps := powerShell(t)
+	ps.ask(t, "hold "+short)
+	held := true
+	t.Cleanup(func() {
+		if held {
+			ps.ask(t, "free "+short)
+		}
+	})
 	l, err := Listen(soon(t), name)
 	if err == nil {
 		_ = l.Close()
@@ -526,11 +618,9 @@ try {
 	if !errors.Is(err, errorPipeBusy) {
 		t.Errorf("Listen at %s, a pipe of one instance another process made: %v, and want ERROR_PIPE_BUSY (231) under ErrHeld", name, err)
 	}
-	_ = stdin.Close()
-	if err := cmd.Wait(); err != nil {
-		t.Fatalf("PowerShell: %v: %s", err, stderr.String())
-	}
-	free(t, "the one-instance pipe's holder exited", name)
+	ps.ask(t, "free "+short)
+	held = false
+	free(t, "the one-instance pipe's holder closed its end", name)
 }
 
 // A client that keeps its end of a pipe held nothing once the pipe's server
