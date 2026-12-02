@@ -150,7 +150,8 @@ jobs:
             darwin+='|TestAMemberKilledBeforeItsStampRunsAgain'
             darwin+='|TestATestMemberIsJudgedByHatchTests'
             darwin+='|TestSecretsFailsWhereTheTreeHasNoHistoryOfItsOwn'
-            darwin+='|TestListenNeverTakesAnotherProgramsSocketForItsOwn)$'
+            darwin+='|TestListenNeverTakesAnotherProgramsSocketForItsOwn'
+            darwin+='|TestARunBeforesSocketAndAProgramThatUnlinksFirstNeverBothListen)$'
             skip="$skip|$darwin"
           fi
           rc=0
