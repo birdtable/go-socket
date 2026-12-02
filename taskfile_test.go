@@ -775,6 +775,7 @@ func darwinOnly() (root, listen []string) {
 		funcName(TestAMemberKilledBeforeItsStampRunsAgain),
 		funcName(TestATestMemberIsJudgedByHatchTests),
 		funcName(TestSecretsFailsWhereTheTreeHasNoHistoryOfItsOwn),
+		funcName(TestTheBudgetHoldsEachTier),
 	}
 	listen = []string{
 		"TestListenNeverTakesAnotherProgramsSocketForItsOwn",
