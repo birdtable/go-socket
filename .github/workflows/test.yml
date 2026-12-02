@@ -133,8 +133,10 @@ jobs:
           echo "$warm" > "$RUNNER_TEMP/warm.said"
           # The tests the test tier leaves to release, as the Taskfile's test task skips them:
           # release-tier.yml runs them on every system a tag claims, and this run is the tier's,
-          # held to its line. TestCISkipsWhatTheTestTierLeavesToRelease holds the two to one.
-          skip='^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing|TestAReleaseMemberIsJudgedByHatchTests)$'
+          # held to its line. TestCISkipsWhatTheTestTierLeavesToRelease holds the two to one,
+          # the pieces below read in order as one pattern, each line under 100 characters.
+          skip='^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing'
+          skip+='|TestAReleaseMemberIsJudgedByHatchTests)$'
           rc=0
           start=$SECONDS
           go test -json $race -shuffle=on -count=1 ./... -skip "$skip" > "$RUNNER_TEMP/test.json" \
