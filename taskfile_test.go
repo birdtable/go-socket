@@ -760,6 +760,29 @@ func testTierSkip() string {
 	return "^(" + funcName(TestTheVersionCheckRefusesAnythingButOneTag) + "|" + funcName(TestWarmBuildsAndRunsNothing) + "|" + funcName(TestAReleaseMemberIsJudgedByHatchTests) + ")$"
 }
 
+// darwinOnly is what a pull request's run on macOS leaves to release beyond the test tier's own
+// skip: root, the tests of this package that start a tier, hook or tool, and listen, listen's two
+// race guards, their rounds whole. Each takes more of darwin's 15 s line than it has on a hosted
+// macOS runner; release-tier.yml's macos-latest job runs them before every tag, and Linux and
+// Windows run them on every pull request. listen's names are its functions', which
+// TestDarwinsRunLeavesItsListToRelease finds in listen's files.
+func darwinOnly() (root, listen []string) {
+	root = []string{
+		funcName(TestEachTierEndsInItsBudget),
+		funcName(TestTheSecondAccountTestsAreLeftOutOffCIAlone),
+		funcName(TestTheRaceTestsRaceWhereGoHasARaceDetector),
+		funcName(TestHooksRunsTheHookAsTheTreeHasItAtTheNextPush),
+		funcName(TestAMemberKilledBeforeItsStampRunsAgain),
+		funcName(TestATestMemberIsJudgedByHatchTests),
+		funcName(TestSecretsFailsWhereTheTreeHasNoHistoryOfItsOwn),
+	}
+	listen = []string{
+		"TestListenNeverTakesAnotherProgramsSocketForItsOwn",
+		"TestARunBeforesSocketAndAProgramThatUnlinksFirstNeverBothListen",
+	}
+	return root, listen
+}
+
 // funcName is the name of f, a test function of this package, read from the function itself, so a
 // test renamed is a name changed here too.
 func funcName(f func(*testing.T)) string {

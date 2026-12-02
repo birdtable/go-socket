@@ -248,3 +248,81 @@ func TestCISkipsWhatTheTestTierLeavesToRelease(t *testing.T) {
 		t.Errorf("test.yml has %d go test -json runs, and wants one, %q", n, run)
 	}
 }
+
+// TestDarwinsRunLeavesItsListToRelease holds test.yml's macOS-only skip to darwinOnly: inside one
+// macOS check before go test, one darwin= line then any darwin+= lines, which read in order as
+// darwinOnly's names, added to the tier's skip. Each name is a test function, of this package
+// or of listen. Release's skip names none of them, and release-tier.yml runs release on
+// macos-latest, so every one runs on darwin before every tag.
+//
+// What it costs when this fails: darwin's pull request run skips a test the list does not name,
+// or on every system and not on macOS alone; a name is no test's, so the skip hides nothing it
+// says; or release skips one too, and no run on darwin ever proves it.
+func TestDarwinsRunLeavesItsListToRelease(t *testing.T) {
+	t.Parallel()
+	text := workflowText(t, "test.yml")
+	root, listen := darwinOnly()
+	names := slices.Concat(root, listen)
+	want := "^(" + strings.Join(names, "|") + ")$"
+	at := regexp.MustCompile(`(?m)^ +darwin(\+?)='([^']*)'$`).FindAllStringSubmatchIndex(text, -1)
+	var pattern string
+	firsts := 0
+	for _, m := range at {
+		if m[3] == m[2] {
+			firsts++
+		}
+		pattern += text[m[4]:m[5]]
+	}
+	if len(at) == 0 || at[0][3] != at[0][2] || firsts != 1 || pattern != want {
+		t.Fatalf("test.yml's darwin= and darwin+= lines read %q, and want one darwin= then any darwin+=, which read in order as '%s'", pattern, want)
+	}
+	const open, join = "\n          if [ \"$RUNNER_OS\" = macOS ]; then\n", "\n            skip=\"$skip|$darwin\"\n          fi\n"
+	const run = `go test -json $race -shuffle=on -count=1 ./... -skip "$skip" `
+	o, j, r := strings.Index(text, open), strings.Index(text, join), strings.Index(text, run)
+	if strings.Count(text, open) != 1 || strings.Count(text, join) != 1 || o < 0 || j < 0 || r < 0 ||
+		o+len(open) != at[0][0] || at[len(at)-1][1] != j || j > r {
+		t.Errorf("test.yml: the darwin lines are not alone in one %q, ended by %q, before %q", strings.TrimSpace(open), strings.TrimSpace(join), run)
+	}
+	listenDeclares(t, listen)
+	taskfile, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`-skip '\{\{if eq \.TIER "release"\}\}([^{]+)\{\{else\}\}`).FindSubmatch(taskfile)
+	if m == nil {
+		t.Fatal("Taskfile.yml's test task names no skip for release")
+	}
+	release := regexp.MustCompile(string(m[1]))
+	for _, name := range names {
+		if release.MatchString(name) {
+			t.Errorf("release's skip %s takes %s, which darwin's pull request run leaves to release", m[1], name)
+		}
+	}
+	if !strings.Contains(workflowText(t, "release-tier.yml"), "\n        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]\n") {
+		t.Error("release-tier.yml's matrix does not hold macos-latest")
+	}
+}
+
+// listenDeclares fails t unless listen's test files declare each of names once, as a test
+// function: a name no test has would make a skip that hides nothing it says.
+func listenDeclares(t *testing.T, names []string) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("listen", "*_test.go"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("listen's test files: %v, %d", err, len(files))
+	}
+	var src strings.Builder
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src.Write(raw)
+	}
+	for _, name := range names {
+		decl := regexp.MustCompile(`(?m)^func ` + regexp.QuoteMeta(name) + `\(t \*testing\.T\) \{$`)
+		if n := len(decl.FindAllString(src.String(), -1)); n != 1 {
+			t.Errorf("listen's test files declare func %s %d times, and want once", name, n)
+		}
+	}
+}

@@ -137,6 +137,22 @@ jobs:
           # the pieces below read in order as one pattern, each line under 100 characters.
           skip='^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing'
           skip+='|TestAReleaseMemberIsJudgedByHatchTests)$'
+          # On macOS alone, the tests below are left to release too: the root package's that
+          # start a tier, hook or tool, and listen's two race guards, their rounds whole. Each
+          # takes more of darwin's 15 s line than it has; release-tier.yml's macos-latest job
+          # runs them before every tag, and Linux and Windows run them on every pull request.
+          # TestDarwinsRunLeavesItsListToRelease holds the pieces, read in order, to darwinOnly.
+          if [ "$RUNNER_OS" = macOS ]; then
+            darwin='^(TestEachTierEndsInItsBudget'
+            darwin+='|TestTheSecondAccountTestsAreLeftOutOffCIAlone'
+            darwin+='|TestTheRaceTestsRaceWhereGoHasARaceDetector'
+            darwin+='|TestHooksRunsTheHookAsTheTreeHasItAtTheNextPush'
+            darwin+='|TestAMemberKilledBeforeItsStampRunsAgain'
+            darwin+='|TestATestMemberIsJudgedByHatchTests'
+            darwin+='|TestSecretsFailsWhereTheTreeHasNoHistoryOfItsOwn'
+            darwin+='|TestListenNeverTakesAnotherProgramsSocketForItsOwn)$'
+            skip="$skip|$darwin"
+          fi
           rc=0
           start=$SECONDS
           go test -json $race -shuffle=on -count=1 ./... -skip "$skip" > "$RUNNER_TEMP/test.json" \
@@ -238,11 +254,25 @@ jobs:
                 + "\ttop-level tests summed \($sum | two)"' "$j" | tr -d '\r' |
               tee "$RUNNER_TEMP/spent.tsv"
             echo '```'
+            # Every test over 1 s in a package over the line, a subtest as its own, slowest
+            # first: the ten slowest may all be another package's, and a cut wants every test
+            # that spends the time.
+            echo "Every test over 1 s in a package over the line, in seconds:"
+            echo '```'
+            jq -s -r --argjson cap "$cap" '
+              [.[] | select(.Test == null and (.Action == "pass" or .Action == "fail")
+                and (.Elapsed // 0) > $cap) | .Package] as $over
+              | [.[] | select(.Test != null and (.Action == "pass" or .Action == "fail")
+                  and (.Elapsed // 0) > 1 and (.Package as $p | $over | index($p)))]
+              | sort_by(-.Elapsed) | .[]
+              | "\(.Elapsed)\t\(.Package)\t\(.Test)"' "$j" | two |
+              tee "$RUNNER_TEMP/over1.tsv"
+            echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           # The same lists as notices, so the check run's annotations hold them and they read
           # with no log: one a list, since a step keeps ten notices and the packages may be
-          # more, and the third only where a package is over the line. Each line is joined by an
-          # encoded newline, and % encoded first.
+          # more, and the third and fourth only where a package is over the line. Each line is
+          # joined by an encoded newline, and % encoded first.
           enc() {
             tr -d '\r' | awk '{ gsub(/%/, "%25"); gsub(/\t/, " ");
               printf "%s%s", (NR > 1 ? "%0A" : ""), $0 }'
@@ -254,6 +284,10 @@ jobs:
           if [ -s "$RUNNER_TEMP/spent.tsv" ]; then
             echo "::notice title=where each package over the line spent it::$(enc \
               < "$RUNNER_TEMP/spent.tsv")"
+          fi
+          if [ -s "$RUNNER_TEMP/over1.tsv" ]; then
+            echo "::notice title=every test over 1 s in a package over the line::$(enc \
+              < "$RUNNER_TEMP/over1.tsv")"
           fi
           jq -j 'select(.Action == "build-output") | .Output' "$j"
           red=0
