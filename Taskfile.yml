@@ -73,16 +73,17 @@ vars:
   GORELEASE: go tool -modfile=tools/gorelease.mod gorelease
 
 tasks:
-  # hooks points the clone's core.hooksPath at hooks, the folder committed beside this file, in
-  # place of copying hooks/pre-push into the clone's own hooks folder: git runs the hook as the
-  # tree has it, so a changed committed hook runs at the next push with nothing copied again.
-  # The path is relative, and git takes it from the top of the work tree it runs a hook in, so it
-  # holds for every worktree of the clone. hooks/pre-push is 100755 in git, so a checkout makes it
-  # runnable.
+  # hooks is hatch hook arm: it installs origin/main's hooks/ into the clone's git dir, with the
+  # hatch origin/main's tools/hatch.mod and tools/hatch.sum pin beside them, and points
+  # core.hooksPath there, for the clone and every worktree of it. No branch's own hook or pin then
+  # runs in that clone, and checking a branch out runs none of its code. The hook refuses a push
+  # from a clone not armed with origin/main's hooks and pin: run it again after main's hooks/ or
+  # that pin moves (CONTRIBUTING.md).
   hooks:
-    desc: Point this clone's hooks at the committed hooks folder, so the pre-push hook runs as the tree has it.
+    desc: Arm the clone with origin/main's pre-push hook and pinned hatch, once per clone and after main's hook or pin moves.
     cmds:
-      - git config core.hooksPath hooks
+      - cmd: '{{.HATCH}} hook arm'
+        timeout: 5m
 
   # Each timed tier reads the second it starts, and pre-commit the 1-minute load
   # before it, in vars of its own, and hands them to budget, its last step; release, which
@@ -105,12 +106,13 @@ tasks:
   # and has no budget row. The race tests, lint, api, vuln and the rest run in CI on the pull
   # request (.github/workflows/test.yml): the tests on Linux, macOS and Windows, which are what a
   # pull request lands on, and the rest on Linux, by GOOS for each system. The hook
-  # (hooks/pre-push) runs this task under hatch hook, which gives it HATCH_HOOK_REFS, the refs
-  # pushed; GRAGAS_NAMES_FILE, the private-names list, is kept for it by the hook line, and a
-  # push with it unset is refused by hatch leak. hatch leak builds and vets nothing: CI's checks
-  # job does, by GOOS for each system.
+  # (hooks/pre-push) runs the same leak with the armed hatch beside it, origin/main's, under hatch
+  # hook, which gives it HATCH_HOOK_REFS, the refs pushed; this task runs it with the hatch the
+  # tree pins, on demand. GRAGAS_NAMES_FILE, the private-names list, is kept for leak by the hook,
+  # and a push with it unset is refused by hatch leak. hatch leak builds and vets nothing: CI's
+  # checks job does, by GOOS for each system.
   pre-push:
-    desc: The tier the pre-push hook runs, hatch's leak tier alone; the rest runs in CI.
+    desc: The leak tier the pre-push hook runs, with the hatch this tree pins; the rest runs in CI.
     cmds:
       - task: leak
 
