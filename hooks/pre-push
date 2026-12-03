@@ -4,4 +4,6 @@
 # (GRAGAS_NAMES_FILE), a credential, or a change that does not build and vet. The race tests,
 # the lint, the API check, the vulnerability check and the rest run in CI on the pull request.
 # hatch runs what is committed: every pushed commit must carry the files named in --sources.
-exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum,Taskfile.yml --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE -- go tool -modfile=tools/task.mod task pre-push
+# git's remote name and url reach hatch only as --remote and --url, and hatch refuses a value that
+# starts with -, so a remote named like a flag is never read as one.
+exec go tool -modfile=tools/hatch.mod hatch hook pre-push --remote="$1" --url="$2" --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum,Taskfile.yml --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE -- go tool -modfile=tools/task.mod task pre-push

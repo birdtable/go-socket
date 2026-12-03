@@ -1639,7 +1639,8 @@ func TestCILinesAreUnder100Characters(t *testing.T) {
 }
 
 // TestThePrePushHookRunsTheLeakTierUnderHatch holds hooks/pre-push to its one line: hatch hook
-// pre-push, with the hook, the hatch pin's files and the Taskfile as its sources, the two
+// pre-push, with git's remote and url as --remote and --url alone, the hook, the hatch pin's files
+// and the Taskfile as its sources, the two
 // variables the leak tier reads kept, and the pre-push task as the one it runs.
 //
 // What it costs when this fails: a push is checked by a hook that does not read what it carries,
@@ -1656,7 +1657,7 @@ func TestThePrePushHookRunsTheLeakTierUnderHatch(t *testing.T) {
 			exec = append(exec, line)
 		}
 	}
-	want := `exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum,Taskfile.yml --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE -- go tool -modfile=tools/task.mod task pre-push`
+	want := `exec go tool -modfile=tools/hatch.mod hatch hook pre-push --remote="$1" --url="$2" --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum,Taskfile.yml --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE -- go tool -modfile=tools/task.mod task pre-push`
 	if !strings.HasPrefix(string(raw), "#!/bin/sh\n") || len(exec) != 1 || exec[0] != want {
 		t.Errorf("hooks/pre-push runs %q, and want a /bin/sh script whose one command is %q", exec, want)
 	}
