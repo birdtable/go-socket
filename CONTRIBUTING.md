@@ -7,9 +7,9 @@ Thanks for helping. Issues and pull requests are both welcome.
 The checks need Go and nothing else: every tool is pinned in its own modfile under `tools/`.
 
 ```sh
-go tool -modfile=tools/task.mod task hooks      # once per clone: git runs hooks/pre-push as the tree has it
+go tool -modfile=tools/task.mod task hooks      # once per clone, and after main's hook or hatch pin moves: arm it
 go tool -modfile=tools/task.mod task pre-commit # quick: format, build, vet, the second consumer's tests
-go tool -modfile=tools/task.mod task pre-push   # what the hook runs: the leak tier alone; CI runs the rest
+go tool -modfile=tools/task.mod task pre-push   # the leak tier the hook runs, on demand; CI runs the rest
 ```
 
 `go test ./...` runs the tests alone.
@@ -21,9 +21,13 @@ The build and vet, the race tests, lint, the API check, the vulnerability check 
 in CI on the pull request: the tests on Linux, macOS and Windows, and every other check on Linux,
 reading darwin, windows and linux by `GOOS`. A pull request lands on a green run of both.
 
-Git runs the hooks folder as the checked-out tree has it, so a hook a branch adds there runs when you
-check that branch out, merge it or rebase it. Check out a pull request from outside only in a clone where
-`task hooks` has not run, or read it on GitHub.
+`task hooks` is `hatch hook arm`. It copies origin/main's `hooks/` into the clone's git dir, builds
+the hatch origin/main's `tools/hatch.mod` and `tools/hatch.sum` pin beside it, and points
+`core.hooksPath` there, for the clone and its worktrees. It never reads the work tree, so checking
+out, merging or rebasing a branch runs none of that branch's hooks, and the push of a branch is
+checked by main's hook and main's hatch, never the branch's own. The hook runs `hatch hook armed`
+first and refuses a push from a clone not armed with origin/main's hooks and pin, naming the
+command that arms it: run `task hooks` again after main's `hooks/` or hatch pin moves.
 
 ## Pull requests
 

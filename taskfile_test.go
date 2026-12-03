@@ -3,7 +3,6 @@ package gosocket_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"go/parser"
 	"go/token"
@@ -87,69 +86,12 @@ func TestSecretsFailsWhereTheTreeHasNoHistoryOfItsOwn(t *testing.T) {
 	}
 }
 
-// hookRefused is the line the changed hook TestHooksRunsTheHookAsTheTreeHasItAtTheNextPush commits
-// says as it refuses the push.
-const hookRefused = "the changed pre-push hook in the tree refused the push" // no quote mark: the hook says it in ''
-
-// TestHooksRunsTheHookAsTheTreeHasItAtTheNextPush runs hooks, as Taskfile.yml has it, in a copy of
-// this tree committed in a repository of its own whose pre-push hook passes, then commits a changed
-// hook that refuses the push and says so, and pushes to a bare repository beside it. After hooks
-// the push runs the changed hook and is refused, and nothing is in the clone's own hooks folder; in
-// a copy where hooks never ran, no hook runs and the push goes through.
-// What it costs when this fails: a clone runs the pre-push hook it copied once, so a check the tree
-// later adds to the hook is never run before a push, or no hook runs at all.
-func TestHooksRunsTheHookAsTheTreeHasItAtTheNextPush(t *testing.T) {
-	t.Parallel()
-	bin := taskBin(t)
-	for _, c := range []struct {
-		name  string
-		hooks bool
-	}{
-		{"after task hooks", true},
-		{"with no task hooks", false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			tree := filepath.Join(root, "tree")
-			copyTree(t, tree)
-			writeHook(t, tree, "exit 0")
-			git(t, root, exec.CommandContext(t.Context(), "git", "init", "-q", "--bare", "remote.git"))
-			git(t, tree, exec.CommandContext(t.Context(), "git", "init", "-q"))
-			commitAll(t, tree)
-			if c.hooks {
-				cmd := goTask(t, bin, "--silent", "hooks")
-				cmd.Dir = tree
-				isolate(cmd)
-				if out, err := cmd.CombinedOutput(); err != nil {
-					t.Fatalf("task hooks: %v:\n%s", err, out)
-				}
-			}
-			writeHook(t, tree, "echo '"+hookRefused+"' >&2\nexit 1")
-			commitAll(t, tree)
-			push := exec.CommandContext(t.Context(), "git", "push", "-q", "../remote.git", "HEAD:refs/heads/main")
-			push.Dir = tree
-			isolate(push)
-			out, err := push.CombinedOutput()
-			refused := err != nil && bytes.Contains(out, []byte(hookRefused))
-			switch {
-			case c.hooks && !refused:
-				t.Fatalf("%s: a push once the committed hook refuses: %v, and want it refused by that hook, saying %q:\n%s", c.name, err, hookRefused, out)
-			case !c.hooks && err != nil:
-				t.Fatalf("%s: a push: %v, and want it to go through with no hook run:\n%s", c.name, err, out)
-			}
-			if _, err := os.Lstat(filepath.Join(tree, ".git", "hooks", "pre-push")); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("%s: the clone's own hooks folder holds pre-push (%v), and want nothing copied there", c.name, err)
-			}
-		})
-	}
-}
-
-// TestTheHooksFolderHoldsPrePushAlone reads hooks, the folder task hooks points the clone's
-// core.hooksPath at, and wants pre-push in it and nothing else. git runs any hook in that folder as
-// the checked-out tree has it, so a file a branch adds there, such as hooks/post-checkout, runs its
-// code when that branch is checked out, merged or rebased in a clone where task hooks ran. This test
-// runs on CI, so a pull request that adds one is red before anyone checks it out.
+// TestTheHooksFolderHoldsPrePushAlone reads hooks, the folder task hooks (hatch hook arm) installs
+// from origin/main into the clone's git dir, and wants pre-push in it and nothing else. arm chooses
+// which hook files git runs, not what they read: a hook git runs at a checkout, merge or rebase,
+// such as hooks/post-checkout, may run the checked-out tree's code, so once main held one, a
+// branch would run code of its own in every armed clone that checked it out. This test runs on CI,
+// so a pull request that adds one is red before it lands.
 // What it costs when this fails: a branch runs code of its own in a clone that only checked it out.
 func TestTheHooksFolderHoldsPrePushAlone(t *testing.T) {
 	t.Parallel()
@@ -162,27 +104,8 @@ func TestTheHooksFolderHoldsPrePushAlone(t *testing.T) {
 		names = append(names, e.Name())
 	}
 	if want := []string{"pre-push"}; !slices.Equal(names, want) {
-		t.Errorf("hooks holds %q, and want %q alone: git runs every hook there as the checked-out tree has it", names, want)
+		t.Errorf("hooks holds %q, and want %q alone: arm installs every hook there, and git runs it in every armed clone", names, want)
 	}
-}
-
-// writeHook writes tree's hooks/pre-push as a shell script running body, runnable by its owner.
-func writeHook(t *testing.T, tree, body string) {
-	t.Helper()
-	path := filepath.Join(tree, "hooks", "pre-push")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, 0o700); err != nil { // WriteFile keeps the mode of a file already there
-		t.Fatal(err)
-	}
-}
-
-// commitAll commits everything in the repository at dir as a test author.
-func commitAll(t *testing.T, dir string) {
-	t.Helper()
-	git(t, dir, exec.CommandContext(t.Context(), "git", "add", "-A"))
-	git(t, dir, exec.CommandContext(t.Context(), "git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "a commit"))
 }
 
 // upToDate is the line go-task says when it skips fmt.
@@ -771,7 +694,6 @@ func darwinOnly() (root, listen []string) {
 		funcName(TestEachTierEndsInItsBudget),
 		funcName(TestTheSecondAccountTestsAreLeftOutOffCIAlone),
 		funcName(TestTheRaceTestsRaceWhereGoHasARaceDetector),
-		funcName(TestHooksRunsTheHookAsTheTreeHasItAtTheNextPush),
 		funcName(TestAMemberKilledBeforeItsStampRunsAgain),
 		funcName(TestATestMemberIsJudgedByHatchTests),
 		funcName(TestSecretsFailsWhereTheTreeHasNoHistoryOfItsOwn),
@@ -1638,32 +1560,21 @@ func TestCILinesAreUnder100Characters(t *testing.T) {
 	}
 }
 
-// TestThePrePushHookRunsTheLeakTierUnderHatch holds hooks/pre-push to its one line: hatch hook
-// pre-push, with git's remote and url as --remote and --url alone, the hook, the hatch pin's files
-// and the Taskfile as its sources, the two
-// variables the leak tier reads kept, and the pre-push task as the one it runs.
+// TestTheHooksTaskArmsTheClone holds the hooks task to hatch hook arm, the pinned hatch's, with a
+// timeout that guards a hang, and the leak task, which pre-push runs on demand, to hatch leak with
+// the names list's variable, as the hook's own leak has it. The hook itself is held by
+// TestPrePushRunsTheArmedCheckAndTheArmedHatchWhateverTheRemote.
 //
-// What it costs when this fails: a push is checked by a hook that does not read what it carries,
-// or the private-names list never reaches the leak tier.
-func TestThePrePushHookRunsTheLeakTierUnderHatch(t *testing.T) {
+// What it costs when this fails: task hooks points the clone at a folder a branch can change, so a
+// branch's own hook checks the branch's push; or the private-names list never reaches leak.
+func TestTheHooksTaskArmsTheClone(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join("hooks", "pre-push"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var exec []string
-	for line := range strings.Lines(string(raw)) {
-		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
-			exec = append(exec, line)
-		}
-	}
-	want := `exec go tool -modfile=tools/hatch.mod hatch hook pre-push --remote="$1" --url="$2" --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum,Taskfile.yml --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE -- go tool -modfile=tools/task.mod task pre-push`
-	if !strings.HasPrefix(string(raw), "#!/bin/sh\n") || len(exec) != 1 || exec[0] != want {
-		t.Errorf("hooks/pre-push runs %q, and want a /bin/sh script whose one command is %q", exec, want)
-	}
 	taskfile, err := os.ReadFile("Taskfile.yml")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if hooks := taskBlock(t, string(taskfile), "hooks"); !strings.Contains(hooks, "\n      - cmd: '{{.HATCH}} hook arm'\n        timeout: 5m\n") {
+		t.Errorf("the hooks task does not run the pinned hatch's hook arm, under a 5m timeout:\n%s", hooks)
 	}
 	if leak := taskBlock(t, string(taskfile), "leak"); !strings.Contains(leak, "{{.HATCH}} leak --names-list-env GRAGAS_NAMES_FILE") {
 		t.Errorf("the leak task does not run hatch leak with the names list's variable:\n%s", leak)

@@ -1,9 +1,42 @@
 #!/bin/sh
-# go-socket's pre-push hook: the leak tier alone, run by the pinned hatch. It refuses a push
-# whose pushed commits carry a changed hook, a public-text hit, a name on the private list
-# (GRAGAS_NAMES_FILE), a credential, or a change that does not build and vet. The race tests,
-# the lint, the API check, the vulnerability check and the rest run in CI on the pull request.
-# hatch runs what is committed: every pushed commit must carry the files named in --sources.
-# git's remote name and url reach hatch only as --remote and --url, and hatch refuses a value that
-# starts with -, so a remote named like a flag is never read as one.
-exec go tool -modfile=tools/hatch.mod hatch hook pre-push --remote="$1" --url="$2" --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum,Taskfile.yml --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE -- go tool -modfile=tools/task.mod task pre-push
+# go-socket's pre-push hook: the leak tier alone. It refuses a push whose pushed commits carry a
+# changed hook, a public-text hit, a name on the private list (GRAGAS_NAMES_FILE) or a credential.
+# It builds, vets and tests nothing: the build and vet, the race tests, the lint, the API check,
+# the vulnerability check and the rest run in CI on the pull request.
+#
+# Git runs this from the install `task hooks` (hatch hook arm) makes in the clone's git dir from
+# origin/main's hooks/, with the hatch that origin/main's tools/hatch.mod and tools/hatch.sum pin
+# beside it. That hatch runs the check and the leak tier, never one the branch being pushed pins,
+# so a branch cannot change what checks it. hatch runs what is committed: every pushed commit must
+# carry the files named in --sources as the work tree holds them.
+#
+# Git passes the remote's name and url as $1 and $2, and a push can name its remote anything, so
+# an argument that begins with - is refused before anything runs, and no remote's name reaches
+# hatch's flag parse.
+set -eu
+for a in "${1:-}" "${2:-}"; do
+  case "$a" in -*)
+    echo "pre-push: git's argument $a begins with -, which hatch would read as a flag of its own: refused" >&2
+    exit 2 ;;
+  esac
+done
+d=$(cd "$(dirname "$0")" && pwd)
+h="$d/hatch"
+# A push never arms: arming builds hatch and rewrites the installed hooks. A clone with no hatch
+# beside this hook is refused, and so is a push hatch hook armed refuses: it names its own reason
+# on the line above this hook's. The version in the arm advice is the one tools/hatch.mod pins.
+arm="go run github.com/birdtable/hatch/cmd/hatch@v0.13.0 hook arm"
+[ -x "$h" ] || {
+  echo "pre-push: no armed hatch is beside this hook, so the push is not checked: refused. Arm the clone, then push again: $arm" >&2
+  exit 2
+}
+cd "$(git rev-parse --show-toplevel)"
+# armed refuses the git variables a hook is given in a linked worktree.
+env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR "$h" hook armed >&2 || {
+  echo "pre-push: hatch hook armed refused, for the reason hatch gives on the line above, so the push is not checked: refused. Where that reason is a clone not armed with origin/main's hooks and pin, arm it, then push again: $arm" >&2
+  exit 2
+}
+exec "$h" hook pre-push "${1:-}" "${2:-}" \
+  --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum \
+  --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE \
+  -- "$h" leak --names-list-env GRAGAS_NAMES_FILE
