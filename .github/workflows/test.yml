@@ -146,7 +146,6 @@ jobs:
             darwin='^(TestEachTierEndsInItsBudget'
             darwin+='|TestTheSecondAccountTestsAreLeftOutOffCIAlone'
             darwin+='|TestTheRaceTestsRaceWhereGoHasARaceDetector'
-            darwin+='|TestHooksRunsTheHookAsTheTreeHasItAtTheNextPush'
             darwin+='|TestAMemberKilledBeforeItsStampRunsAgain'
             darwin+='|TestATestMemberIsJudgedByHatchTests'
             darwin+='|TestSecretsFailsWhereTheTreeHasNoHistoryOfItsOwn'
