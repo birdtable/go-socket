@@ -38,5 +38,5 @@ env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR "$h" hook armed >&2 || {
 }
 exec "$h" hook pre-push --remote="${1:-}" --url="${2:-}" \
   --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum \
-  --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE \
+  --keep HATCH_ALLOW_HOOKS,HATCH_ALLOW_LEAK_RULES,GRAGAS_NAMES_FILE \
   -- "$h" leak --names-list-env GRAGAS_NAMES_FILE

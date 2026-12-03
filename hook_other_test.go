@@ -107,8 +107,9 @@ func pinnedHatch(t *testing.T) string {
 // TestPrePushRunsTheArmedCheckAndTheArmedHatchWhateverTheRemote runs hooks/pre-push, installed as
 // hatch hook arm installs it, beside a fake hatch that records its calls. For a remote named
 // origin, it runs the armed check, then hatch hook pre-push with git's two arguments as --remote
-// and --url, the hook's and the hatch pin's files as its sources, the two variables leak reads
-// kept, and the hatch beside it running leak. It refuses a remote or url that begins with -, before any hatch runs; a folder
+// and --url, the hook's and the hatch pin's files as its sources, the three variables leak reads
+// kept (the hooks switch, the leak rules switch and the names list), and the hatch beside it
+// running leak. It refuses a remote or url that begins with -, before any hatch runs; a folder
 // with no hatch beside the hook; and a clone hatch hook armed refuses, naming the arm command of
 // the hatch tools/hatch.mod pins. Under the GIT_DIR git sets in a linked worktree, armed runs with
 // it unset.
@@ -124,7 +125,7 @@ func TestPrePushRunsTheArmedCheckAndTheArmedHatchWhateverTheRemote(t *testing.T)
 	const refused = "pre-push: hatch hook armed refused, for the reason hatch gives on the line above"
 	const runner = "hook pre-push --remote=origin --url=" + url +
 		" --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum" +
-		" --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE -- "
+		" --keep HATCH_ALLOW_HOOKS,HATCH_ALLOW_LEAK_RULES,GRAGAS_NAMES_FILE -- "
 	const leak = "/hatch leak --names-list-env GRAGAS_NAMES_FILE"
 	arm := "go run github.com/birdtable/hatch/cmd/hatch@" + pinnedHatch(t) + " hook arm"
 	for _, c := range []struct {
