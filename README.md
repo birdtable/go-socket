@@ -142,7 +142,7 @@ and its `go vet` checks, and nothing builds it.
 | Windows | amd64 | tested, on `windows-latest` |
 | macOS | arm64 | tested, on `macos-latest` |
 | Linux | arm64 | tested, on `ubuntu-24.04-arm` |
-| Windows | arm64 | built and vetted, not tested |
+| Windows | arm64 | tested, on `windows-11-arm` |
 | macOS | amd64 | built and vetted, not tested |
 | FreeBSD | amd64, arm64 | built and vetted, not tested |
 | NetBSD, OpenBSD, DragonFly BSD | amd64 | linted, not built or tested |

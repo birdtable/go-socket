@@ -193,7 +193,7 @@ picks:
   - item: "tool: hatch"
     register_key: "tool:hatch"
     job: "run the pre-push hook as its leak tier alone (hatch hook pre-push, hatch leak), judge the tests in the test member (a failure, a skip or no test is red), and hold pre-commit and release to their budgets in gate/budgets.yaml"
-    scope: "v0.13.0; every value it judges by is a flag in Taskfile.yml"
+    scope: "v0.15.0; every value it judges by is a flag in Taskfile.yml"
     ban: "none: review only (the consumer's config check reads the repo's config)"
     banned_calls: []
     pattern: "test2json|json:\"Action\"|\"-json\"|getloadavg|vm\\.loadavg"
