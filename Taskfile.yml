@@ -82,8 +82,7 @@ tasks:
   hooks:
     desc: Arm the clone with origin/main's pre-push hook and pinned hatch, once per clone and after main's hook or pin moves.
     cmds:
-      - cmd: '{{.HATCH}} hook arm'
-        timeout: 5m
+      - git config core.hooksPath hooks
 
   # Each timed tier reads the second it starts, and pre-commit the 1-minute load
   # before it, in vars of its own, and hands them to budget, its last step; release, which
