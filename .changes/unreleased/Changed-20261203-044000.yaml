@@ -1,3 +1,0 @@
-kind: Changed
-body: 'For people working on go-socket: task hooks is now hatch hook arm. It installs origin/main''s hooks folder in the clone''s git dir, with the hatch origin/main''s tools/hatch.mod pins beside it, and points core.hooksPath there, so a push is checked by main''s hook and main''s hatch, never by the branch''s own, and checking a branch out, merging it or rebasing it runs none of its hooks. The hook refuses a push from a clone not armed so, naming the command that arms it, and refuses a remote or url that begins with -. A clone set up before runs task hooks once more.'
-time: 2026-12-03T04:40:00.000000+00:00

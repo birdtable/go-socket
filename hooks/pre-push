@@ -25,7 +25,7 @@ h="$d/hatch"
 # A push never arms: arming builds hatch and rewrites the installed hooks. A clone with no hatch
 # beside this hook is refused, and so is a push hatch hook armed refuses: it names its own reason
 # on the line above this hook's. The version in the arm advice is the one tools/hatch.mod pins.
-arm="go run github.com/birdtable/hatch/cmd/hatch@v0.13.0 hook arm"
+arm="go run github.com/birdtable/hatch/cmd/hatch@v0.15.0 hook arm"
 [ -x "$h" ] || {
   echo "pre-push: no armed hatch is beside this hook, so the push is not checked: refused. Arm the clone, then push again: $arm" >&2
   exit 2
@@ -36,7 +36,7 @@ env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR "$h" hook armed >&2 || {
   echo "pre-push: hatch hook armed refused, for the reason hatch gives on the line above, so the push is not checked: refused. Where that reason is a clone not armed with origin/main's hooks and pin, arm it, then push again: $arm" >&2
   exit 2
 }
-exec "$h" hook pre-push "${1:-}" "${2:-}" \
+exec "$h" hook pre-push --remote="${1:-}" --url="${2:-}" \
   --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum \
   --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE \
   -- "$h" leak --names-list-env GRAGAS_NAMES_FILE
