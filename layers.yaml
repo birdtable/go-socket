@@ -1,7 +1,8 @@
 # go-socket's layer table: the one place its packages and what they may import
 # are written. .golangci.yml's layer rows (depguard) hold the tree to it, on
 # every system's files and the tests: listen, peer and caller never import one
-# another, each library is imported by the package its row names alone, only
+# another, dial imports peer alone of them, listen in its tests alone, and none
+# of them imports dial, each library is imported by the package its row names alone, only
 # a test imports github.com/birdtable/go-testkit, the environment every
 # package's tests start from, and internal/cmd/gate, internal/cmd/measure,
 # internal/cmd/testexec and internal/cmd/testred import the standard library
@@ -41,6 +42,14 @@ layers:
     external: []
     holds: "who the caller of an HTTP request is, as a front the program trusts wrote it"
     why: "the headers are read with the standard library's RFC 2047 decoder and encoding/json/v2; nothing else is needed"
+  - layer: leaf
+    packages:
+      - dial
+    may:
+      - peer
+    external: []
+    holds: "the dial of a listener on this machine, and an HTTP client through it"
+    why: "a Unix socket is dialled with the standard library, and a Windows named pipe through peer's DialPipe at the identification level, so go-winio comes through peer and is not dial's own; listen and caller are never imported, and its tests alone may import listen, to reach a listen.Serve handler"
   - layer: repo tasks
     packages:
       - internal/cmd/gate

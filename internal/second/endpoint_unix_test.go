@@ -11,12 +11,14 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/birdtable/go-socket/dial"
 	"github.com/birdtable/go-socket/listen"
 	"github.com/birdtable/go-socket/peer"
 )
 
 // endpoint is the shop's socket: group-readable (0640, not our 0600), in the
-// process's own group, behind a peer check that lets this user alone in.
+// process's own group, behind a peer check that lets this user alone in. A
+// client dials it with dial.Local.
 func endpoint(t *testing.T, ctx context.Context) (*listen.Listener, func(context.Context) (net.Conn, error)) {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "fernhill")
@@ -41,7 +43,6 @@ func endpoint(t *testing.T, ctx context.Context) (*listen.Listener, func(context
 	}
 	l.Listener = peer.Listener(l.Listener, peer.Principals(peer.Unix(uint32(os.Getuid()))), nil)
 	return l, func(ctx context.Context) (net.Conn, error) {
-		var d net.Dialer
-		return d.DialContext(ctx, "unix", sock)
+		return dial.Local(ctx, sock)
 	}
 }
