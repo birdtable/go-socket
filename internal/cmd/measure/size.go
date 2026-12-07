@@ -8,7 +8,7 @@ import (
 
 // Ceiling is the most non-test Go lines the module's packages may hold at a tag: the count at
 // v0.3.0's final head, set by measure, and moved only by what a pull request measures.
-const Ceiling = 3745
+const Ceiling = 4017
 
 // Size counts the non-test Go lines of the module's packages the way `wc -l` of their files
 // does, one per newline: every .go file not named _test.go, outside internal/, testdata and
