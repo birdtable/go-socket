@@ -3,6 +3,7 @@
 package dial
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -217,5 +219,66 @@ func TestRefusedSortsEachFailureAfterTheDial(t *testing.T) {
 	unread := func(string) (fs.FileInfo, error) { return nil, syscall.EACCES }
 	if err := refused(addr, op(syscall.ECONNREFUSED), unread); errors.Is(err, ErrNotRunning) || errors.Is(err, ErrNotSocket) || !errors.Is(err, syscall.ECONNREFUSED) || !errors.Is(err, syscall.EACCES) {
 		t.Errorf("refused, and the path unreadable since: %v, and want neither ErrNotRunning nor ErrNotSocket, wrapping both", err)
+	}
+}
+
+// A path with a NUL in it is refused with ErrAddress before any dial, by Local and by Client,
+// though a socket serves at the part before the NUL, the path the kernel would cut it to.
+//
+// What it costs when this fails: a client reaches a service at a path other than the one it named.
+func TestAPathWithANulIsRefusedThoughItsCutPathServes(t *testing.T) {
+	t.Parallel()
+	addr := fresh(t)
+	accepting(t, addr)
+	c, err := Local(soon(t), addr)
+	if err != nil {
+		t.Fatalf("the socket before the NUL: %v, and want it served", err)
+	}
+	_ = c.Close()
+	cut := addr + "\x00x"
+	refusedAs(t, "a path with a NUL in it", cut, ErrAddress)
+	client, err := Client(cut)
+	if client != nil || !errors.Is(err, ErrAddress) {
+		t.Errorf("Client at a path with a NUL in it: %v, %v, and want no client and ErrAddress", client, err)
+	}
+}
+
+// lateCtx is a context whose deadline has passed once past is set, while its Err is still nil, as
+// a context's is between its deadline and the moment its timer's goroutine runs.
+type lateCtx struct {
+	context.Context
+	past atomic.Bool
+}
+
+// Deadline is long past once past is set, and the context's own before.
+func (c *lateCtx) Deadline() (time.Time, bool) {
+	if c.past.Load() {
+		return time.Unix(1, 0), true
+	}
+	return c.Context.Deadline()
+}
+
+// Err is nil, whatever the deadline says.
+func (*lateCtx) Err() error { return nil }
+
+// Until whose dial meets the context's deadline after a dial refused with ErrNotRunning, while the
+// context's Err is still nil, ends with both ErrNotRunning and context.DeadlineExceeded: net
+// judges a deadline by the clock, before the context's own timer has run.
+//
+// What it costs when this fails: a client whose wait ends at its deadline reads a service that
+// never came up as a call that was wrong.
+func TestUntilEndsWithErrNotRunningWhenTheDialMeetsTheDeadlineFirst(t *testing.T) {
+	t.Parallel()
+	ctx := &lateCtx{Context: soon(t)}
+	dials := 0
+	c, err := until(ctx, fresh(t), time.Millisecond, func(n int, _ error) {
+		dials = n
+		ctx.past.Store(true)
+	})
+	if c != nil {
+		_ = c.Close()
+	}
+	if !errors.Is(err, ErrNotRunning) || !errors.Is(err, context.DeadlineExceeded) || dials != 1 {
+		t.Errorf("Until whose dial met the deadline after %d refused dials: %v, and want ErrNotRunning and context.DeadlineExceeded after 1", dials, err)
 	}
 }

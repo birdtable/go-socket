@@ -31,8 +31,8 @@ var ErrNotRunning = errors.New("nothing is serving at the address: start it, and
 var ErrNotSocket = errors.New("what is at the path is not a socket")
 
 // ErrAddress is an address Local does not dial on this system: on Unix one that is not an
-// absolute path, or a pipe's name, which is Windows' alone; on Windows one that is not
-// \\.\pipe\ and then a name with no \ or / in it that does not end in a dot or a space.
+// absolute path, one with a NUL in it, or a pipe's name, which is Windows' alone; on Windows one
+// that is not \\.\pipe\ and then a name with no \ or / in it that does not end in a dot or a space.
 var ErrAddress = errors.New(`not an address Local dials: an absolute socket path on Unix, and \\.\pipe\ and a plain name on Windows`)
 
 // ErrPathTooLong is a socket's path longer than a Unix socket's address holds on this system, 107
@@ -59,6 +59,9 @@ var errEvery = errors.New("the interval between dials must be above zero")
 //   - the context's error, and any other the system gives, as it is: a busy service's, EAGAIN
 //     at a full queue on Linux (on macOS ECONNREFUSED, so ErrNotRunning), and on Windows a busy
 //     pipe is waited for until ctx ends.
+//
+// A dial reaches whoever holds addr: on Windows any account may make a pipe of a name first, and
+// peer.PeerOf on the connection names who holds it.
 func Local(ctx context.Context, addr string) (net.Conn, error) {
 	c, err := local(ctx, addr)
 	if err != nil {
@@ -70,10 +73,11 @@ func Local(ctx context.Context, addr string) (net.Conn, error) {
 // Until dials addr with Local until it connects, every interval every, and returns the
 // connection: the client's wait for a service it has just started. It dials again only after
 // ErrNotRunning, and returns any other error at once. When ctx ends first, its error wraps both
-// the last dial's ErrNotRunning and ctx.Err(), so errors.Is tells a service that never came up
-// from a call that was wrong, though a Windows pipe that came up busy reads so too; when ctx has
-// ended before any dial was refused, it is that dial's error alone. An interval every not above
-// zero is refused before any dial.
+// the last dial's ErrNotRunning and the context's end (context.DeadlineExceeded or
+// context.Canceled), as the wait or the dial met it, so errors.Is tells a service that never came
+// up from a call that was wrong, though a Windows pipe that came up busy reads so too; when ctx
+// has ended before any dial was refused, it is that dial's error alone. An interval every not
+// above zero is refused before any dial. It reaches whoever holds addr, as Local does.
 func Until(ctx context.Context, addr string, every time.Duration) (net.Conn, error) {
 	return until(ctx, addr, every, nil)
 }
@@ -91,8 +95,8 @@ func until(ctx context.Context, addr string, every time.Duration, after func(n i
 		case err == nil:
 			return c, nil
 		case errors.Is(err, ErrNotRunning):
-		case last != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()):
-			return nil, ended(addr, last, ctx.Err())
+		case last != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)):
+			return nil, ended(addr, last, err)
 		default:
 			return nil, err
 		}

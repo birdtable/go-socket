@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -236,6 +238,42 @@ func TestClientRefusesAnUnusableAddressByName(t *testing.T) {
 	client, err := Client(unusable())
 	if client != nil || !errors.Is(err, ErrAddress) || !strings.Contains(err.Error(), "dial.Client(") {
 		t.Errorf("Client(%q): %v, %v, and want no client and ErrAddress, naming Client", unusable(), client, err)
+	}
+}
+
+// A check given to Client is called with each new connection before a request is sent on it, and
+// one that fails closes the connection and fails the GET with its error, inside the *url.Error.
+//
+// What it costs when this fails: a program cannot refuse a listener at its address that is not its
+// service's, as another account's pipe made first, and sends its requests to whoever made it.
+func TestAGetThroughClientFailsWithItsChecksError(t *testing.T) {
+	t.Parallel()
+	addr := fresh(t)
+	accepting(t, addr)
+	refuse := errors.New("not the service's own listener")
+	var checked atomic.Int32
+	client, err := Client(addr, func(c net.Conn) error {
+		checked.Add(1)
+		if c == nil {
+			return errors.New("no connection to check")
+		}
+		return refuse
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(soon(t), http.MethodGet, "http://local/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := client.Do(req)
+	if err == nil {
+		_ = res.Body.Close()
+	}
+	var u *url.Error
+	if !errors.As(err, &u) || !errors.Is(err, refuse) || checked.Load() != 1 {
+		t.Errorf("a GET through Client whose check refuses, checked %d times: %v, and want a *url.Error wrapping the check's error, checked once", checked.Load(), err)
 	}
 }
 

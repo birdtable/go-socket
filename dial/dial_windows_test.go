@@ -1,14 +1,17 @@
 package dial
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"io/fs"
 	"net"
+	"net/http"
 	"os"
 	"os/user"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/birdtable/go-socket/peer"
 )
@@ -87,5 +90,54 @@ func TestRefusedSortsEachFailureOfAPipe(t *testing.T) {
 		if errors.Is(err, ErrNotRunning) != c.notRunning || errors.Is(err, fs.ErrPermission) != c.permission || !errors.Is(err, c.errno) {
 			t.Errorf("%v: %v, and want ErrNotRunning %v, fs.ErrPermission %v, wrapping it", c.errno, err, c.notRunning, c.permission)
 		}
+	}
+}
+
+// A GET through Client under a short context, at a pipe whose listener never accepts, so that
+// every instance of it is busy, returns with its context's end, and the dial behind it ends by
+// Client's bound, connecting nothing: net/http dials with a context the request's end does not
+// reach. The bound is made short here, through client.
+//
+// What it costs when this fails: each request that times out at a busy pipe leaves a dial behind
+// it that opens the pipe a hundred times a second, and that connects, behind the program's back,
+// once the server accepts again.
+func TestAGetThroughClientAtABusyPipeLeavesNoDialRunning(t *testing.T) {
+	t.Parallel()
+	addr := fresh(t)
+	l := serve(t, addr)
+	defer func() { _ = l.Close() }()
+	c, err := client(addr, 200*time.Millisecond, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseIdleConnections()
+	tr := c.Transport.(*http.Transport)
+	dial := tr.DialContext
+	dialled := make(chan error, 1)
+	tr.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dial(ctx, network, address)
+		dialled <- err
+		return conn, err
+	}
+	ctx, cancel := context.WithTimeout(soon(t), 50*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://local/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Do(req)
+	if err == nil {
+		_ = res.Body.Close()
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a GET under a context of 50 ms at a busy pipe: %v, and want context.DeadlineExceeded", err)
+	}
+	select {
+	case err := <-dialled:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("the dial behind the GET ended with %v, and want its bound's context.DeadlineExceeded", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Errorf("the dial behind the GET still runs 10 s after its bound of 200 ms")
 	}
 }
