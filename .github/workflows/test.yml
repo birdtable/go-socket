@@ -1,6 +1,7 @@
 # Runs the tests on GitHub's hosted runners, on Linux and Windows on amd64 and arm64 and on macOS,
-# and every other check on Linux, for every pull request, every push to main, every v tag and by
-# hand: a pull request lands on a green run, since the pre-push hook runs the leak tier alone.
+# and every other check on Linux, for every pull request, every v tag and by hand: a pull request
+# lands on a green run of a head up to date with main, so main's tree is that head's and a landing
+# runs nothing again; the pre-push hook runs the leak tier alone.
 #
 # macOS runs the tests alone, one job: birdtable's org shares a few macOS runners at once, and
 # only the tests need a Mac. The checks job runs fmt, the Taskfile lint, tidy, the build and
@@ -21,12 +22,11 @@ name: test
 on:
   pull_request:
   push:
-    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
-# One run per workflow and ref: a push to a pull request's branch, or to main, cancels that ref's
-# run still going.
+# One run per workflow and ref: a push to a pull request's branch cancels that ref's run still
+# going.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
