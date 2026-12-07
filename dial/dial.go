@@ -1,13 +1,13 @@
-// Package dial dials a listener on this machine, a Unix socket's path or a Windows named pipe's
-// name as listen.Local gives it, and says when nothing is serving there (ErrNotRunning), apart
-// from every other failure: another account's socket or pipe (fs.ErrPermission), something at the
-// path that is not a socket (ErrNotSocket), a busy service (but on macOS, see ErrNotRunning), an
-// address this system does not take (ErrAddress), and the context's own end. A client that starts
-// its service when it is not running, and waits for it, dials with Until.
+// Package dial dials a listener on this machine, built on net's Unix dial and, on Windows, on
+// go-winio's DialPipe through peer. It adds a failure classified after the dial, never by the path
+// first, so nothing serving there (ErrNotRunning) is told apart from every other failure: another
+// account's socket or pipe (fs.ErrPermission), a path that holds no socket (ErrNotSocket), a busy
+// service (but on macOS, see ErrNotRunning), an address this system does not take (ErrAddress),
+// and the context's own end. It imports nothing of listen, and needs no cgo.
 //
-// It classifies a failure after the dial, never by looking at the path first: it dials, and only
-// when the dial is refused does it look at what the path holds. It imports nothing of listen, and
-// needs no cgo, so a client that links it stays small and starts at once.
+// The calling program configures it: the address, a Unix socket's path or a named pipe's name as
+// listen.Local gives it; Until's interval, for a client that starts its service and waits for it;
+// and Client's checks, which may refuse each new connection.
 package dial
 
 import (
