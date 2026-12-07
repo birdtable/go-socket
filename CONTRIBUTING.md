@@ -17,9 +17,15 @@ go tool -modfile=tools/task.mod task pre-push   # the leak tier the hook runs, o
 The pre-push hook runs hatch's leak tier alone: it reads what the push adds for a changed hook, a
 public-text hit, a name on the private list and a credential. It builds, vets and tests nothing.
 It needs `GRAGAS_NAMES_FILE` set to the private-names list's path, and refuses a push without it.
-The build and vet, the race tests, lint, the API check, the vulnerability check and the rest run
-in CI on the pull request: the tests on Linux, macOS and Windows, and every other check on Linux,
-reading darwin, windows and linux by `GOOS`. A pull request lands on a green run of both.
+The build and vet, lint, the API check and the rest run in CI on the pull request: the tests on
+Linux, macOS and Windows, with the race detector on Linux, and every other check on Linux,
+reading darwin, windows and linux by `GOOS`. A pull request lands on a green run of both, which
+the run's `verdict` job sums up. Every day, `.github/workflows/daily.yml` runs the tests the
+pull request's run leaves out, on every runner the README calls tested, arm64 and Intel macOS
+among them, with three shuffled runs on Linux, the fuzz test and the vulnerability check; a red
+daily run is fixed at once, and holds no pull request. A tag's `release-tier.yml` run checks that
+a pull request's run passed at its tree, builds and vets every system the README names, and
+reads the notes, the API, the licences and the size; it runs no test.
 
 `task hooks` is `hatch hook arm`. It copies origin/main's `hooks/` into the clone's git dir, builds
 the hatch origin/main's `tools/hatch.mod` and `tools/hatch.sum` pin beside it, and points

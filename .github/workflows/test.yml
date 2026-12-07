@@ -1,25 +1,31 @@
-# Runs the tests on GitHub's hosted runners, on Linux and Windows on amd64 and arm64 and on macOS,
-# and every other check on Linux, for every pull request, every v tag and by hand: a pull request
-# lands on a green run of a head up to date with main, so main's tree is that head's and a landing
-# runs nothing again; the pre-push hook runs the leak tier alone.
+# The pull request run, the gate a pull request lands on: the tests on GitHub's hosted runners,
+# on Linux, Windows and macOS on the runners' own architecture, and every other check on Linux,
+# for every pull request and by hand. A pull request lands on a green run of a head up to date
+# with main, so main's tree is that head's and a landing runs nothing again; the pre-push hook
+# runs the leak tier alone. A v tag's push runs nothing here: a tag is pushed at a tree this run
+# has passed, and release-tier.yml checks that verdict.
+#
+# What is likely to break runs here, and the rest daily (daily.yml): Linux races, since a race
+# is the same race on every system, and Windows and macOS run the tests without -race, as their
+# system code is go-socket's product. arm64 Linux and Windows, Intel macOS, race on every
+# system, the tests the test tier leaves to release, three shuffled runs, the fuzz test and
+# govulncheck run daily on main, and a red there is fixed at once but holds no pull request.
 #
 # macOS runs the tests alone, one job: birdtable's org shares a few macOS runners at once, and
 # only the tests need a Mac. The checks job runs fmt, the Taskfile lint, tidy, the build and
-# vet, lint, api, vuln, licenses, size and secrets on ubuntu-latest, and each check that reads
-# one system's build reads darwin, windows and linux in turn by GOOS, so no system's files go
-# unread.
+# vet, lint, api, licenses, size and secrets on ubuntu-latest, and each check that reads one
+# system's build reads darwin, windows and linux in turn by GOOS, so no system's files go
+# unread. The gragas job, beside it, lints the module with gragas's golangci-lint preset on
+# linux, darwin and windows, and runs gragas check against the rulebook .gragas/pin.yaml pins.
+# The verdict job sums the run up: main's ruleset requires it and public-text, and no job by name.
 #
 # A newer run of one ref cancels the one still going, and so frees its macOS runner. It holds no
 # secret, and its token reads the repository's contents alone. Every module is fetched through
 # the public Go module proxy alone, as a program that imports go-socket fetches them, and nothing
-# is kept in the Actions cache; govulncheck reads the Go vulnerability database as well. go-socket
-# is one module, at the root; the modules under tools/ pin the developer tools and no program
-# imports them. On Windows the job makes a local account of its own, with a password made in the
-# job and masked, for peer's tests of a second account, and deletes it after go test on every
-# path.
-#
-# The gragas job lints the module with gragas's golangci-lint preset on linux, darwin and
-# windows, and runs gragas check against the rulebook .gragas/pin.yaml pins.
+# is kept in the Actions cache. go-socket is one module, at the root; the modules under tools/ pin
+# the developer tools and no program imports them. On Windows the job makes a local account of
+# its own, with a password made in the job and masked, for peer's tests of a second account, and
+# deletes it after go test on every path.
 #
 # Each job holds 180 minutes, a cap on a runner a hang holds, and each step that runs a test or
 # a tool holds the job's old limit, 30 minutes, where only its own running time counts.
@@ -27,8 +33,6 @@ name: test
 
 on:
   pull_request:
-  push:
-    tags: ['v*']
   workflow_dispatch:
 
 # One run per workflow and ref: a push to a pull request's branch cancels that ref's run still
@@ -49,10 +53,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux and Windows on amd64 (ubuntu-latest, windows-latest) and arm64 (ubuntu-24.04-arm,
-        # windows-11-arm), and macOS on arm64, for every run. A macOS job the hosted pool never
+        # Linux and Windows on amd64, and macOS on arm64, for every run; daily.yml runs the
+        # arm64 Linux and Windows runners and Intel macOS. A macOS job the hosted pool never
         # gives a runner ends cancelled with no step run; it wants a rerun, not a debug.
-        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     defaults:
@@ -100,17 +104,12 @@ jobs:
           "made the second account $name"
       - name: go test
         timeout-minutes: 30
-        # The race detector needs cgo, and so a C compiler. Linux and macOS always race; Windows
-        # races on amd64 when go finds one, and runs without -race otherwise, which the counts
-        # step says: Go has no race detector for windows/arm64.
+        # Linux races, and Windows and macOS run without -race, which the counts step says: a
+        # race is the same on every system, and daily.yml races on every runner where Go has a
+        # race detector.
         run: |
-          race=-race; why=
-          arch="$(go env GOARCH)"
-          if [ "$RUNNER_OS" = Windows ] && [ "$arch" != amd64 ]; then
-            race=; why="go has no race detector for windows/$arch"
-          elif [ "$RUNNER_OS" = Windows ] && [ "$(go env CGO_ENABLED)" != 1 ]; then
-            race=; why="go finds no C compiler for cgo here"
-          fi
+          race=; why="Linux races in this run, and daily.yml races here"
+          if [ "$RUNNER_OS" = Linux ]; then race=-race; why=; fi
           echo "${why:-with -race}" > "$RUNNER_TEMP/race"
           # Untimed, the cold build first: each package's test binary, built as the run below
           # builds it and run by nobody, so the time below is the tests', as a tier on a warm
@@ -140,15 +139,15 @@ jobs:
           fi
           echo "$warm" > "$RUNNER_TEMP/warm.said"
           # The tests the test tier leaves to release, as the Taskfile's test task skips them:
-          # release-tier.yml runs them on every system a tag claims, and this run is the tier's,
-          # held to its line. TestCISkipsWhatTheTestTierLeavesToRelease holds the two to one,
-          # the pieces below read in order as one pattern, each line under 100 characters.
+          # daily.yml runs them on every runner, and this run is the tier's, held to its line.
+          # TestCISkipsWhatTheTestTierLeavesToRelease holds the two to one, the pieces below
+          # read in order as one pattern, each line under 100 characters.
           skip='^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing'
           skip+='|TestAReleaseMemberIsJudgedByHatchTests)$'
           # On macOS alone, the tests below are left to release too: the root package's that
           # start a tier, hook or tool, and listen's two race guards, their rounds whole. Each
-          # takes more of darwin's 15 s line than it has; release-tier.yml's macos-latest job
-          # runs them before every tag, and Linux and Windows run them on every pull request.
+          # takes more of darwin's 15 s line than it has; daily.yml's macos-latest job runs
+          # them, and Linux and Windows run them on every pull request.
           # TestDarwinsRunLeavesItsListToRelease holds the pieces, read in order, to darwinOnly.
           if [ "$RUNNER_OS" = macOS ]; then
             darwin='^(TestEachTierEndsInItsBudget'
@@ -335,8 +334,9 @@ jobs:
   # the pinned go-task as the tiers run it, so CI and the local tiers hold the same checks, and
   # each reads the systems itself: systems builds and vets for linux, darwin, windows and
   # freebsd, lint reads every system in the Taskfile's SYSTEMS, api holds the surface against
-  # the last tag and between darwin, linux and windows, and vuln and licenses read each system
-  # of BUILT. Each member alone, never a tier: a tier ends in its wall-clock budget, which
+  # the last tag and between darwin, linux and windows, and licenses reads each system of BUILT.
+  # vuln runs in daily.yml, every day whether main moved or not, as an advisory turns a tree red
+  # with no change. Each member alone, never a tier: a tier ends in its wall-clock budget, which
   # measures the runner, not the code. Each runs whatever came before, so each result shows.
   # --force: a member that reads only the tree skips when its checksum under .task matches, and
   # a run here must never take a pass it did not see.
@@ -387,10 +387,6 @@ jobs:
         timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: go tool -modfile=tools/task.mod task --force api
-      - name: vuln
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force vuln
       - name: licenses
         timeout-minutes: 30
         if: ${{ !cancelled() }}
@@ -407,7 +403,8 @@ jobs:
   # gragas: golangci-lint with .golangci.yml, gragas's preset, on linux, darwin and windows by
   # GOOS with each linter's count, then gragas check against the rulebook .gragas/pin.yaml pins,
   # through the golangci-lint plugin at the digest below. The lint's verdict comes last, so
-  # gragas check runs and reports even when the lint found something.
+  # gragas check runs and reports even when the lint found something. A job of its own beside
+  # checks: the two in one job took 8 minutes, and no job here takes more than 6.
   gragas:
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -475,3 +472,23 @@ jobs:
           RED: ${{ steps.lint.outputs.red }}
         run: |
           if [ "$RED" != 0 ]; then echo "the lint found what it lists above"; exit 1; fi
+
+  # The run's one verdict, which the main branch's ruleset requires with public-text, and never a
+  # job by name: red unless every job above ended green. None of them is skipped by design, so a
+  # skipped or cancelled job is red too. A job added above joins needs, which
+  # TestTheVerdictNeedsEveryJobOfTheRun holds.
+  verdict:
+    if: always()
+    needs: [test, checks, gragas]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: every job of the run is green
+        timeout-minutes: 5
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          red=$(jq -r 'to_entries[] | select(.value.result != "success")
+            | "\(.key): \(.value.result)"' <<< "$RESULTS")
+          if [ -n "$red" ]; then echo "not every job of the run is green:"; echo "$red"; exit 1; fi
+          echo "every job of the run is green"

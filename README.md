@@ -119,9 +119,9 @@ go-socket is built on [`coreos/go-systemd`](https://github.com/coreos/go-systemd
 | Linux | amd64 | tested, on `ubuntu-latest` |
 | Windows | amd64 | tested, on `windows-latest` |
 | macOS | arm64 | tested, on `macos-latest` |
-| Linux | arm64 | tested, on `ubuntu-24.04-arm` |
-| Windows | arm64 | tested, on `windows-11-arm` |
-| macOS | amd64 | built and vetted, not tested |
+| Linux | arm64 | tested daily, on `ubuntu-24.04-arm` |
+| Windows | arm64 | tested daily, on `windows-11-arm` |
+| macOS | amd64 | tested daily, on `macos-26-intel` |
 | FreeBSD | amd64, arm64 | built and vetted, not tested |
 | NetBSD, OpenBSD, DragonFly BSD | amd64 | linted, not built or tested |
 

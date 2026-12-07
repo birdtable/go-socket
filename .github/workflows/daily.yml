@@ -1,0 +1,346 @@
+# What a pull request's run (test.yml) leaves out, every day on main and by hand: the tests the
+# test tier leaves to release, under race wherever Go has a race detector, on every runner the
+# README calls tested, arm64 Linux and Windows and Intel macOS among them (go tool task suite);
+# three more shuffled runs of them on Linux; the fuzz test; and govulncheck for each system of
+# BUILT. A day on which main has not moved since the last green daily run runs govulncheck
+# alone, as an advisory turns a tree red with no change.
+#
+# By hand, any of it at any sha, and a hunt for a flake: one test pattern, in one package, at
+# -count=N, on one runner. What a person types reaches the shell through env: alone, never as
+# text pasted into a script, and the hunt takes a package path of ./ and a count of digits only.
+#
+# A red run here is fixed at once, but holds no pull request and no tag; its token reads the
+# repository's contents and, in the job that asks whether main moved, its Actions runs, and it
+# opens no issue. It holds no secret. Every module is fetched through the public Go module proxy
+# alone, and nothing is kept in the Actions cache. On Windows a job makes a local account of its
+# own, with a password made in the job and masked, for peer's tests of a second account, and
+# deletes it after the tests on every path.
+name: daily
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The full sha to run at; empty runs at the head of the ref it is started on.
+        required: false
+        type: string
+      only:
+        description: One job to run, or all.
+        required: false
+        type: choice
+        default: all
+        options: [all, suite, shuffle, fuzz, vuln, hunt]
+      os:
+        description: The runner a hunt runs on.
+        required: false
+        type: choice
+        default: ubuntu-latest
+        options:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+          - ubuntu-24.04-arm
+          - windows-11-arm
+          - macos-26-intel
+      run:
+        description: A hunt's go test -run pattern, as ^TestName$.
+        required: false
+        type: string
+      package:
+        description: A hunt's package, as ./listen/.
+        required: false
+        type: string
+        default: ./...
+      count:
+        description: A hunt's go test -count.
+        required: false
+        type: string
+        default: '100'
+
+# One daily run of a ref at a time, never cancelled by another: a run cut short proves nothing.
+concurrency:
+  group: daily-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  GOFLAGS: -mod=mod
+  GOPROXY: https://proxy.golang.org
+
+jobs:
+  # Whether main moved since the last green scheduled run: a run by hand always runs what it asks.
+  moved:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      moved: ${{ steps.moved.outputs.moved }}
+    steps:
+      - name: main moved since the last green daily run
+        id: moved
+        timeout-minutes: 5
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$EVENT" != schedule ]; then
+            echo "a run by hand runs what it asks"
+            echo "moved=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/daily.yml/runs"
+          last=$(gh api "$runs?event=schedule&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // ""')
+          if [ "$last" = "$HEAD" ]; then
+            echo "main is at $HEAD, as at the last green daily run: govulncheck alone runs"
+            echo "moved=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "main is at $HEAD, and the last green daily run was at ${last:-no sha}"
+            echo "moved=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The tests release runs, on every runner the README calls tested: the tests a pull request's
+  # run leaves to release, darwin's list among them, and race wherever Go has a race detector.
+  suite:
+    needs: moved
+    if: >-
+      needs.moved.outputs.moved == 'true' &&
+      (!inputs.only || inputs.only == 'all' || inputs.only == 'suite')
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+          - ubuntu-24.04-arm
+          - windows-11-arm
+          - macos-26-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+          # Every commit and tag: internal/contract's test finds the last tag with git describe.
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: go mod download
+        timeout-minutes: 30
+        run: go mod download
+      # On Windows, the second local account that peer's tests of one run as
+      # (peer/secondaccount_windows_test.go), made for this job alone and deleted after the tests
+      # on every path. Its name and its password are new each run, from .NET's cryptographic
+      # random source; the password is masked before its first use, reaches the tests through
+      # GITHUB_ENV alone, and is never printed. The tests are red under GitHub Actions with no
+      # account named.
+      - name: make the second account
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+          $b = [byte[]]::new(6); $rng.GetBytes($b)
+          $name = 'gs' + [System.Convert]::ToHexString($b).ToLowerInvariant()
+          "TESTENV_OTHER_ACCOUNT=$name" >> $env:GITHUB_ENV
+          $p = [byte[]]::new(9); $rng.GetBytes($p)
+          $pw = [System.Convert]::ToBase64String($p) -replace '[+/]', 'x'
+          $pw = $pw.Substring(0, 11) + 'aZ7'
+          "::add-mask::$pw"
+          net user $name $pw /add /expires:never > $null
+          if ($LASTEXITCODE -ne 0) {
+            "net user did not add the second account $name, exit $LASTEXITCODE"; exit 1
+          }
+          "TESTENV_OTHER_ACCOUNT_PASSWORD=$pw" >> $env:GITHUB_ENV
+          "made the second account $name"
+      # The tests through the pinned go-task, as release runs them: every test, in shuffled
+      # order, with -race where Go has a race detector, judged by hatch tests.
+      - name: suite
+        timeout-minutes: 30
+        run: go tool -modfile=tools/task.mod task suite
+      # Deletes the second account on every path, a failed or cancelled run's too, and blanks its
+      # password for any step after this.
+      - name: delete the second account
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "TESTENV_OTHER_ACCOUNT_PASSWORD=" >> $env:GITHUB_ENV
+          $name = $env:TESTENV_OTHER_ACCOUNT
+          if (-not $name) { "no second account was named"; exit 0 }
+          net user $name > $null 2>&1
+          if ($LASTEXITCODE -ne 0) { "no second account $name was added"; exit 0 }
+          net user $name /delete > $null
+          if ($LASTEXITCODE -ne 0) {
+            "net user did not delete the second account $name, exit $LASTEXITCODE"; exit 1
+          }
+          "deleted the second account $name"
+
+  # Three more runs of the suite on Linux, each in an order of its own, so a test that passes
+  # only in one order is found in a day or two, not in a release.
+  shuffle:
+    needs: moved
+    if: >-
+      needs.moved.outputs.moved == 'true' &&
+      (!inputs.only || inputs.only == 'all' || inputs.only == 'shuffle')
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: go mod download
+        timeout-minutes: 30
+        run: go mod download
+      - name: three shuffled runs
+        timeout-minutes: 75
+        run: |
+          red=0
+          for round in 1 2 3; do
+            echo "== shuffled run $round of 3"
+            go tool -modfile=tools/task.mod task suite || red=1
+          done
+          exit "$red"
+
+  # Each fuzz test of the module, for ten minutes, from its seed corpus on.
+  fuzz:
+    needs: moved
+    if: >-
+      needs.moved.outputs.moved == 'true' &&
+      (!inputs.only || inputs.only == 'all' || inputs.only == 'fuzz')
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: FuzzTailscaleServe
+        timeout-minutes: 20
+        run: go test -run '^$' -fuzz '^FuzzTailscaleServe$' -fuzztime 10m ./caller/
+
+  # govulncheck for each system of BUILT, every day, whether main moved or not: the Go
+  # vulnerability database changes when the code does not.
+  vuln:
+    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'vuln' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: vuln
+        timeout-minutes: 30
+        run: go tool -modfile=tools/task.mod task --force vuln
+
+  # A hunt for a flake, by hand alone: one -run pattern in one package at -count=N on one
+  # runner, with -race where Go has a race detector.
+  hunt:
+    if: ${{ inputs.only == 'hunt' }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: go mod download
+        timeout-minutes: 30
+        run: go mod download
+      # As the suite job's.
+      - name: make the second account
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+          $b = [byte[]]::new(6); $rng.GetBytes($b)
+          $name = 'gs' + [System.Convert]::ToHexString($b).ToLowerInvariant()
+          "TESTENV_OTHER_ACCOUNT=$name" >> $env:GITHUB_ENV
+          $p = [byte[]]::new(9); $rng.GetBytes($p)
+          $pw = [System.Convert]::ToBase64String($p) -replace '[+/]', 'x'
+          $pw = $pw.Substring(0, 11) + 'aZ7'
+          "::add-mask::$pw"
+          net user $name $pw /add /expires:never > $null
+          if ($LASTEXITCODE -ne 0) {
+            "net user did not add the second account $name, exit $LASTEXITCODE"; exit 1
+          }
+          "TESTENV_OTHER_ACCOUNT_PASSWORD=$pw" >> $env:GITHUB_ENV
+          "made the second account $name"
+      - name: hunt
+        timeout-minutes: 120
+        env:
+          RUN: ${{ inputs.run }}
+          PACKAGE: ${{ inputs.package }}
+          COUNT: ${{ inputs.count }}
+        run: |
+          if [ -z "$RUN" ]; then echo "a hunt wants a -run pattern"; exit 1; fi
+          case "$COUNT" in ''|*[!0-9]*) echo "count is not a number: $COUNT"; exit 1;; esac
+          case "$PACKAGE" in
+            ./*) ;;
+            *) echo "the package is not a path of ./: $PACKAGE"; exit 1;;
+          esac
+          race=
+          if CGO_ENABLED=1 go list -race -f ok runtime > /dev/null 2>&1; then
+            race=-race
+            export CGO_ENABLED=1
+          fi
+          echo "hunting $RUN in $PACKAGE, $COUNT times, ${race:-without -race}"
+          go test $race -count="$COUNT" -run "$RUN" -timeout 110m "$PACKAGE"
+      - name: delete the second account
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "TESTENV_OTHER_ACCOUNT_PASSWORD=" >> $env:GITHUB_ENV
+          $name = $env:TESTENV_OTHER_ACCOUNT
+          if (-not $name) { "no second account was named"; exit 0 }
+          net user $name > $null 2>&1
+          if ($LASTEXITCODE -ne 0) { "no second account $name was added"; exit 0 }
+          net user $name /delete > $null
+          if ($LASTEXITCODE -ne 0) {
+            "net user did not delete the second account $name, exit $LASTEXITCODE"; exit 1
+          }
+          "deleted the second account $name"

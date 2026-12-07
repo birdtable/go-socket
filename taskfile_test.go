@@ -456,7 +456,7 @@ func TestTheReleaseTestIsSkippedByTestAndRunInRelease(t *testing.T) {
 // 46577975653).
 //
 // What it costs when this fails: release goes red at every run on windows-11-arm, where go test
-// refuses -race, and every tag's release-tier run with it; a run without the race detector says
+// refuses -race, and every daily run's suite job there with it; a run without the race detector says
 // nothing of it; or a broken toolchain drops the race detector on a system that has one.
 func TestTheRaceTestsRaceWhereGoHasARaceDetector(t *testing.T) {
 	t.Parallel()
@@ -692,7 +692,7 @@ func testTierSkip() string {
 // darwinOnly is what a pull request's run on macOS leaves to release beyond the test tier's own
 // skip: root, the tests of this package that start a tier, hook or tool, and listen, listen's two
 // race guards, their rounds whole. Each takes more of darwin's 15 s line than it has on a hosted
-// macOS runner; release-tier.yml's macos-latest job runs them before every tag, and Linux and
+// macOS runner; daily.yml's macos-latest suite job runs them every day main moves, and Linux and
 // Windows run them on every pull request. listen's names are its functions', which
 // TestDarwinsRunLeavesItsListToRelease finds in listen's files.
 func darwinOnly() (root, listen []string) {
@@ -1471,8 +1471,8 @@ func ciJobs(t *testing.T) map[string]string {
 }
 
 // TestCIRunsTheTestsAloneInOneMacOSJob holds test.yml to one job that names macOS, whose steps are
-// the checkout, Go, the module download, go test with -race and its counts, and nothing else but
-// the two steps of Windows's second account, each on Windows alone:
+// the checkout, Go, the module download, go test, with -race on Linux alone, and its counts, and
+// nothing else but the two steps of Windows's second account, each on Windows alone:
 // birdtable's org has a few macOS runners at once, shared by every repository, and only the
 // tests need a Mac. The checks job reads darwin's build by GOOS on Linux.
 //
@@ -1510,11 +1510,12 @@ func TestCIRunsTheTestsAloneInOneMacOSJob(t *testing.T) {
 			t.Errorf("test.yml's macOS job %s runs a step that is not the tests':\n%s", mac[0], step)
 		}
 		if strings.HasPrefix(step, "      - name: go test\n") {
-			race = strings.Contains(step, "go test -json $race ") && strings.Contains(step, "race=-race; why=\n")
+			race = strings.Contains(step, "go test -json $race ") && strings.Contains(step, "\n          race=; why=") &&
+				strings.Contains(step, "\n          if [ \"$RUNNER_OS\" = Linux ]; then race=-race; why=; fi\n")
 		}
 	}
 	if !race {
-		t.Errorf("test.yml's macOS job %s does not run go test with -race:\n%s", mac[0], steps)
+		t.Errorf("test.yml's macOS job %s does not run go test with -race on Linux alone:\n%s", mac[0], steps)
 	}
 }
 
@@ -1547,21 +1548,24 @@ func TestCICancelsTheRunANewerPushSupersedes(t *testing.T) {
 	}
 }
 
-// TestCILinesAreUnder100Characters holds every line of test.yml under 100 characters.
+// TestCILinesAreUnder100Characters holds every line of test.yml, daily.yml and release-tier.yml
+// under 100 characters.
 //
 // What it costs when this fails: a step's shell is read in a side-scrolled view, where a review
 // misses what the end of a line does.
 func TestCILinesAreUnder100Characters(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := 0
-	for line := range strings.Lines(string(raw)) {
-		n++
-		if w := len([]rune(strings.TrimRight(line, "\r\n"))); w >= 100 {
-			t.Errorf("test.yml:%d is %d characters, and wants under 100", n, w)
+	for _, name := range []string{"test.yml", "daily.yml", "release-tier.yml"} {
+		raw, err := os.ReadFile(filepath.Join(".github", "workflows", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for line := range strings.Lines(string(raw)) {
+			n++
+			if w := len([]rune(strings.TrimRight(line, "\r\n"))); w >= 100 {
+				t.Errorf("%s:%d is %d characters, and wants under 100", name, n, w)
+			}
 		}
 	}
 }

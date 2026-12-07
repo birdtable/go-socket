@@ -457,6 +457,14 @@ tasks:
           {{.HATCH}} tests --timeout 9m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -count=1 -timeout=9m -run '^TestTheVersionCheckRefusesAnythingButOneTag$' .
         timeout: 10m
 
+  # suite is release's tests and nothing else: .github/workflows/daily.yml runs it on each
+  # runner, since a pull request's run leaves these to it and the release tier runs no test.
+  suite:
+    desc: "The tests release runs, and none of its checks: test-release and release-tests, as release runs them. The daily workflow runs it on each runner."
+    deps:
+      - test-release
+      - release-tests
+
   lint:
     desc: golangci-lint with .golangci.yml, for every system, the four run together.
     sources: ['**/*.go', go.mod, go.sum, .golangci.yml, tools/golangci-lint.mod, tools/golangci-lint.sum, Taskfile.yml]

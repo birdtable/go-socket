@@ -1,16 +1,20 @@
-# Runs the release tier, go tool task release, once on each of GitHub's hosted runners, Linux and
-# Windows on amd64 and arm64 and macOS on arm64, at the commit a person names: a run by hand, with
-# that commit's full sha and the tag the notes are for (as v0.7.0), and never by anything else. It
-# publishes nothing: no tag, no release, no push, and its token reads the repository's contents
-# alone. It holds no secret. Every module is fetched through the public Go module proxy alone, and
-# nothing is kept in the Actions cache. A run of one sha is the only one of that sha at a time. A macOS job the hosted pool never gives a runner
-# ends cancelled with no step run; it wants a rerun, not a debug. On Windows the job makes a local
-# account of its own, with a password made in the job and masked, for peer's tests of a second
-# account, and deletes it after the tier on every path.
+# The release tier, by hand, at the commit a person names: a run with that commit's full sha and
+# the tag the notes are for (as v0.7.0), and never by anything else. It runs no test. A tag is
+# pushed at a tree a pull request's run of test.yml passed, and this run checks that verdict, then
+# what a tag claims that the pull request's run does not read: the module built and vetted for
+# every system and architecture the README calls built or tested, the notes for the tag, the API
+# against the last tag through apigate and gorelease, every linked module's licence, the module
+# graph against go.sum, and the size. The tests the pull request's run leaves out, and arm64 and
+# Intel macOS, run every day in daily.yml. One Linux job, which aims at 5 minutes.
+#
+# It publishes nothing: no tag, no release, no push. Its token reads the repository's contents
+# and, in the one job, its Actions runs, for the verdict. It holds no secret. Every module is
+# fetched through the public Go module proxy alone, and nothing is kept in the Actions cache. A
+# run of one sha is the only one of that sha at a time.
 name: release-tier
 
-# The run is named by what it proves, its tag and its sha, since GitHub shows the head of the ref it
-# was dispatched on, which is not the sha a run was given.
+# The run is named by what it proves, its tag and its sha, since GitHub shows the head of the ref
+# it was dispatched on, which is not the sha a run was given.
 run-name: release-tier ${{ inputs.version }} at ${{ inputs.sha }}
 
 on:
@@ -35,12 +39,11 @@ permissions:
 
 jobs:
   release-tier:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read
     env:
       GOFLAGS: -mod=mod
       GOPROXY: https://proxy.golang.org
@@ -52,14 +55,14 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
-          # Every commit and tag: the release tier finds the last tag with git describe.
+          # Every commit and tag: api and gorelease find the last tag with git describe.
           fetch-depth: 0
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
           cache: false
-      # The checkout is the commit asked for, whole: a sha that names a branch or a short form would
-      # run another commit than the one the run says it proved.
+      # The checkout is the commit asked for, whole: a sha that names a branch or a short form
+      # would run another commit than the one the run says it proved.
       - name: the checkout is the sha asked for
         env:
           SHA: ${{ inputs.sha }}
@@ -70,46 +73,72 @@ jobs:
             exit 1
           fi
           echo "the release tier runs at $head"
-      # On Windows, the second local account that peer's tests of one run as
-      # (peer/secondaccount_windows_test.go), made for this job alone and deleted after the tier on
-      # every path. Its name and its password are new each run, from .NET's cryptographic random
-      # source; the password is masked before its first use, reaches the tier through GITHUB_ENV
-      # alone, and is never printed. The tier is red under GitHub Actions with no account named.
-      - name: make the second account
-        if: runner.os == 'Windows'
-        shell: pwsh
+      # The verdict: a green pull request run of test.yml, among its last 100, whose head has this
+      # commit's tree. A pull request lands on a green run of a head up to date with main, so the
+      # tree a tag names is that head's. The API is read, never written.
+      - name: the verdict at this tree
+        timeout-minutes: 5
+        env:
+          SHA: ${{ inputs.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-          $b = [byte[]]::new(6); $rng.GetBytes($b)
-          $name = 'gs' + [System.Convert]::ToHexString($b).ToLowerInvariant()
-          "TESTENV_OTHER_ACCOUNT=$name" >> $env:GITHUB_ENV
-          $p = [byte[]]::new(9); $rng.GetBytes($p)
-          $pw = [System.Convert]::ToBase64String($p) -replace '[+/]', 'x'
-          $pw = $pw.Substring(0, 11) + 'aZ7'
-          "::add-mask::$pw"
-          net user $name $pw /add /expires:never > $null
-          if ($LASTEXITCODE -ne 0) { "net user did not add the second account $name, exit $LASTEXITCODE"; exit 1 }
-          "TESTENV_OTHER_ACCOUNT_PASSWORD=$pw" >> $env:GITHUB_ENV
-          "made the second account $name"
-      # The tier through the pinned go-task, as a person runs it: every member, none skipped.
-      - name: release
-        # 40 minutes, three times the slowest job of the first green run (6m42s, 12m40s,
-        # 4m33s), on the step that runs the tier; the job holds 180, a cap on a hang.
-        timeout-minutes: 40
+          tree=$(git rev-parse "$SHA^{tree}")
+          if ! [[ "$tree" =~ ^[0-9a-f]{40}$ ]]; then echo "no tree read for $SHA"; exit 1; fi
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs"
+          runs=$(gh api "$runs?event=pull_request&status=success&per_page=100" \
+            --jq ".workflow_runs[] | select(.head_commit.tree_id == \"$tree\") | .html_url")
+          if [ -z "$runs" ]; then
+            echo "no green pull request run of test.yml has the tree $tree of $SHA"
+            exit 1
+          fi
+          echo "the tree $tree of $SHA passed test.yml on a pull request:"
+          echo "$runs"
+      - name: go mod download
+        timeout-minutes: 30
+        run: go mod download
+      # Every system and architecture the README's table calls tested or built and vetted, built
+      # and vetted here with cgo off; TestTheReleaseTierChecksTheVerdictAndRunsNoTest holds the
+      # list to the table. The systems lint alone reads are test.yml's checks job's.
+      - name: build and vet every system
+        timeout-minutes: 30
+        if: ${{ !cancelled() }}
+        env:
+          PLATFORMS: >-
+            linux/amd64 linux/arm64 windows/amd64 windows/arm64
+            darwin/arm64 darwin/amd64 freebsd/amd64 freebsd/arm64
+        run: |
+          red=0
+          for p in $PLATFORMS; do
+            echo "== build and vet, $p"
+            CGO_ENABLED=0 GOOS="${p%/*}" GOARCH="${p#*/}" go build ./... || red=1
+            CGO_ENABLED=0 GOOS="${p%/*}" GOARCH="${p#*/}" go vet ./... || red=1
+          done
+          exit "$red"
+      - name: api
+        timeout-minutes: 30
+        if: ${{ !cancelled() }}
+        run: go tool -modfile=tools/task.mod task --force api
+      - name: gorelease
+        timeout-minutes: 30
+        if: ${{ !cancelled() }}
         env:
           VERSION: ${{ inputs.version }}
-        run: go tool -modfile=tools/task.mod task release VERSION="$VERSION"
-      # Deletes the second account on every path, a failed or cancelled run's too, and blanks its
-      # password for any step after this.
-      - name: delete the second account
-        if: always() && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          "TESTENV_OTHER_ACCOUNT_PASSWORD=" >> $env:GITHUB_ENV
-          $name = $env:TESTENV_OTHER_ACCOUNT
-          if (-not $name) { "no second account was named"; exit 0 }
-          net user $name > $null 2>&1
-          if ($LASTEXITCODE -ne 0) { "no second account $name was added"; exit 0 }
-          net user $name /delete > $null
-          if ($LASTEXITCODE -ne 0) { "net user did not delete the second account $name, exit $LASTEXITCODE"; exit 1 }
-          "deleted the second account $name"
+        run: go tool -modfile=tools/task.mod task gorelease VERSION="$VERSION"
+      - name: changelog
+        timeout-minutes: 30
+        if: ${{ !cancelled() }}
+        env:
+          VERSION: ${{ inputs.version }}
+        run: go tool -modfile=tools/task.mod task changelog VERSION="$VERSION"
+      - name: licenses
+        timeout-minutes: 30
+        if: ${{ !cancelled() }}
+        run: go tool -modfile=tools/task.mod task --force licenses
+      - name: verify
+        timeout-minutes: 30
+        if: ${{ !cancelled() }}
+        run: go tool -modfile=tools/task.mod task verify
+      - name: size
+        timeout-minutes: 30
+        if: ${{ !cancelled() }}
+        run: go tool -modfile=tools/task.mod task size
