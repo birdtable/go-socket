@@ -3,7 +3,7 @@ dial	TestAGetThroughClientToADownServerIsErrNotRunning	linux,darwin,windows	A GE
 dial	TestANameThatIsNotAPipesIsRefusedBeforeTheDial	windows	Local refuses a name that is not \\.\pipe\ and a plain name with ErrAddress, before any dial.
 dial	TestASocketThisAccountMayNotConnectToIsErrPermission	linux,darwin	Local at a socket this account may not connect to fails with fs.ErrPermission wrapping EACCES, never ErrNotRunning, and Until returns it at once.
 dial	TestASocketWhoseListenerClosedIsErrNotRunning	linux,darwin	Local at a socket whose listener has closed, or at a link to one, fails with ErrNotRunning wrapping ECONNREFUSED.
-dial	TestASocketWhoseQueueIsFullIsNotErrNotRunning	linux	Local at a socket whose queue of connections is full fails with EAGAIN, never ErrNotRunning.
+dial	TestASocketWhoseQueueIsFullIsBusyOnLinuxAndNotRunningOnMacOS	linux,darwin	Local at a socket whose queue of connections is full fails on Linux with EAGAIN, never ErrNotRunning, and on macOS with ECONNREFUSED, as ErrNotRunning.
 dial	TestAnAddressNoSocketCouldBeAtIsRefusedBeforeTheDial	linux,darwin	Local refuses a path that is not absolute or a pipe's name with ErrAddress, and one longer than a socket's address holds with ErrPathTooLong, as Client does, before any dial.
 dial	TestDialLinksNothingOfListenNorCgo	linux,darwin,windows	dial's own build, with cgo off, on Linux, macOS and Windows, links nothing of listen, none of listen's libraries peer does not share, and no package with cgo.
 dial	TestNoFileAtThePathIsErrNotRunning	linux,darwin	Local at a path where no file is fails with ErrNotRunning wrapping ENOENT.

@@ -1,9 +1,9 @@
 // Package dial dials a listener on this machine, a Unix socket's path or a Windows named pipe's
 // name as listen.Local gives it, and says when nothing is serving there (ErrNotRunning), apart
 // from every other failure: another account's socket or pipe (fs.ErrPermission), something at the
-// path that is not a socket (ErrNotSocket), a service that runs but is busy, an address this
-// system does not take (ErrAddress), and the context's own end. A client that starts its service
-// when it is not running, and waits for it, dials with Until.
+// path that is not a socket (ErrNotSocket), a busy service (but on macOS, see ErrNotRunning), an
+// address this system does not take (ErrAddress), and the context's own end. A client that starts
+// its service when it is not running, and waits for it, dials with Until.
 //
 // It classifies a failure after the dial, never by looking at the path first: it dials, and only
 // when the dial is refused does it look at what the path holds. It imports nothing of listen, and
@@ -21,8 +21,8 @@ import (
 // ErrNotRunning is a dial that found nothing serving at the address: on Unix no file at the path
 // (ENOENT), or a socket there that refuses the connection (ECONNREFUSED), as a socket left by a
 // program that has ended does; on Windows no pipe of that name (ERROR_FILE_NOT_FOUND). It never
-// stands for another account's socket or pipe, which is fs.ErrPermission, nor for a service that
-// runs and is busy, whose error is returned as it is.
+// stands for another account's socket or pipe, which is fs.ErrPermission, nor for a busy service
+// on Linux or Windows; on macOS a full queue refuses with ECONNREFUSED, so it is ErrNotRunning.
 var ErrNotRunning = errors.New("nothing is serving at the address: start it, and dial again")
 
 // ErrNotSocket is a dial refused at a path that holds something other than a socket, a plain file
@@ -56,9 +56,9 @@ var errEvery = errors.New("the interval between dials must be above zero")
 //   - ErrNotSocket: a refused dial at a path that holds no socket;
 //   - ErrAddress and ErrPathTooLong: an address no service could listen at, refused before the
 //     dial;
-//   - the context's error, and any other the system gives, as it is: EAGAIN from a socket whose
-//     queue of connections is full, a service that runs and is busy, is one, and on Windows a
-//     busy pipe is waited for until ctx ends.
+//   - the context's error, and any other the system gives, as it is: a busy service's, EAGAIN
+//     at a full queue on Linux (on macOS ECONNREFUSED, so ErrNotRunning), and on Windows a busy
+//     pipe is waited for until ctx ends.
 func Local(ctx context.Context, addr string) (net.Conn, error) {
 	c, err := local(ctx, addr)
 	if err != nil {
@@ -69,11 +69,11 @@ func Local(ctx context.Context, addr string) (net.Conn, error) {
 
 // Until dials addr with Local until it connects, every interval every, and returns the
 // connection: the client's wait for a service it has just started. It dials again only after
-// ErrNotRunning; any other error, fs.ErrPermission, ErrNotSocket, ErrAddress or a busy service's,
-// it returns at once. When ctx ends first, its error wraps both the last dial's ErrNotRunning and
-// ctx.Err(), so errors.Is tells a service that never came up from a call that was wrong; when ctx
-// has ended before any dial was refused, it is that dial's error alone. An interval every not
-// above zero is refused before any dial.
+// ErrNotRunning, and returns any other error at once. When ctx ends first, its error wraps both
+// the last dial's ErrNotRunning and ctx.Err(), so errors.Is tells a service that never came up
+// from a call that was wrong, though a Windows pipe that came up busy reads so too; when ctx has
+// ended before any dial was refused, it is that dial's error alone. An interval every not above
+// zero is refused before any dial.
 func Until(ctx context.Context, addr string, every time.Duration) (net.Conn, error) {
 	return until(ctx, addr, every, nil)
 }

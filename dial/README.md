@@ -38,13 +38,16 @@ the connect is refused does it look at what the path holds, following a link as 
     no `\` or `/` in it that does not end in a dot or a space.
   - `ErrPathTooLong`: a socket's path longer than a Unix socket's address holds here, refused
     before the dial.
-  - anything else as the system gave it, the context's own end among them. A service that runs
-    and is busy is not `ErrNotRunning`: on Linux a socket whose queue is full gives `EAGAIN`,
-    and on Windows a busy pipe is waited for until the context ends.
+  - anything else as the system gave it, the context's own end among them. On Linux and
+    Windows a service that runs and is busy is not `ErrNotRunning`: on Linux a socket whose
+    queue is full gives `EAGAIN`, and on Windows a busy pipe is waited for until the context
+    ends. On macOS a socket whose queue is full refuses with `ECONNREFUSED`, as a closed
+    listener's does, so there a busy service reads as `ErrNotRunning`.
 - **`Until(ctx, addr, every)`** dials with `Local` every `every` until it connects, and dials again
   only after `ErrNotRunning`; any other failure it returns at once. When `ctx` ends first, its
-  error is both the last dial's `ErrNotRunning` and the context's error. An interval not above
-  zero is refused before any dial.
+  error is both the last dial's `ErrNotRunning` and the context's error. On Windows a pipe that
+  was absent and then comes up busy is waited for until `ctx` ends, and that end reads as not
+  running too. An interval not above zero is refused before any dial.
 - **`Client(addr)`** is an `*http.Client` that sends every request to the server at `addr`,
   whatever host its URL names, so a program writes one fixed base URL, such as `http://local/`.
   It uses no proxy. An address `Local` refuses before a dial is refused here, by name, and no
