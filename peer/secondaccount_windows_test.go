@@ -49,8 +49,8 @@ const (
 	// dialMode dials childPipeVar with DialPipe and reads until the parent closes its end.
 	dialMode = "dial"
 	// listenMode makes childPipeVar with ListenPipe listing childSIDVar alone, dials
-	// childReadyVar to say so, accepts one connection, checks PeerOf names childSIDVar on it, and
-	// reads until the parent closes its end.
+	// childReadyVar to say so, accepts one connection, checks PeerOf names childSIDVar on it,
+	// writes one byte to say it took the connection, and reads until the parent closes its end.
 	listenMode = "listen"
 )
 
@@ -143,11 +143,30 @@ func childDial(ctx context.Context, name string, step func(string)) (int, error)
 	}
 	defer c.Close()
 	step("dialled; reading until the other end closes")
-	_, _ = io.Copy(io.Discard, c)
+	if err := readToEnd(ctx, c); err != nil {
+		return 0, err
+	}
 	return childServed, nil
 }
 
-// childListen is listenMode, writing each step to step.
+// readToEnd reads c until the other end closes it, and fails once ctx ends first, when it closes
+// c: the child waits on nothing past its own minute.
+func readToEnd(ctx context.Context, c net.Conn) error {
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
+	_, err := io.Copy(io.Discard, c)
+	if ctx.Err() != nil {
+		return fmt.Errorf("the other end did not close the connection within the child's minute: %w", ctx.Err())
+	}
+	if err != nil {
+		return fmt.Errorf("reading until the other end closes: %w", err)
+	}
+	return nil
+}
+
+// childListen is listenMode, writing each step to step. Its Accept ends with its minute too: a
+// client that opens the pipe and closes it before the listener takes it is dropped by go-winio,
+// which then waits for another, so a wait with no bound would hang there.
 func childListen(ctx context.Context, name, ready, first string, step func(string)) (int, error) {
 	step("listening on " + name)
 	l, err := ListenPipe(name, first)
@@ -155,6 +174,8 @@ func childListen(ctx context.Context, name, ready, first string, step func(strin
 		return 0, fmt.Errorf("ListenPipe %s: %w", name, err)
 	}
 	defer l.Close()
+	stop := context.AfterFunc(ctx, func() { _ = l.Close() })
+	defer stop()
 	step("dialling " + ready + " to say the pipe is up")
 	r, err := DialPipe(ctx, ready)
 	if err != nil {
@@ -163,6 +184,9 @@ func childListen(ctx context.Context, name, ready, first string, step func(strin
 	defer r.Close()
 	step("accepting")
 	c, err := l.Accept()
+	if ctx.Err() != nil {
+		return 0, fmt.Errorf("no connection was accepted within the child's minute: %w", ctx.Err())
+	}
 	if err != nil {
 		return 0, fmt.Errorf("Accept: %w", err)
 	}
@@ -175,7 +199,14 @@ func childListen(ctx context.Context, name, ready, first string, step func(strin
 	if p != (Peer{User: first}) {
 		return 0, fmt.Errorf("PeerOf of the first account's dial = %+v, want %s", p, first)
 	}
-	_, _ = io.Copy(io.Discard, c)
+	step("writing the byte that says it took the connection")
+	if _, err := c.Write([]byte{1}); err != nil {
+		return 0, fmt.Errorf("writing the byte that says it took the connection: %w", err)
+	}
+	step("reading until the other end closes")
+	if err := readToEnd(ctx, c); err != nil {
+		return 0, err
+	}
 	return childServed, nil
 }
 
@@ -556,7 +587,9 @@ func TestPeerOfAPipeIsASecondAccountsSIDBeforeAByteIsRead(t *testing.T) {
 // A second local account makes a pipe with ListenPipe listing the test's own account, which
 // dials it, and PeerOf on the dialling side is the second account: the pipe's owner, not the
 // account that dialled. The child checks its own side too: PeerOf of the accepted connection is
-// the test's account.
+// the test's account. The test closes its connection only once it has read the byte the child
+// writes when it has taken it: a connection closed before the listener takes it is dropped, and
+// the child would wait for another.
 //
 // What it costs when this fails: a client cannot tell that the pipe it dialled was made by
 // another account that took the name first, and hands it its requests as if it were the daemon.
@@ -586,10 +619,17 @@ func TestPeerOfTheDiallingSideIsASecondAccountThatOwnsThePipe(t *testing.T) {
 		t.Fatalf("DialPipe to the second account's pipe: %v", err)
 	}
 	p, err := PeerOf(client)
-	_ = client.Close()
 	if err != nil || p != (Peer{User: a.sid}) {
 		t.Errorf("PeerOf on the dialling side = %+v, %v, want the pipe's owner, the second account %s", p, err, a.sid)
 	}
+	took := make([]byte, 1)
+	if err := client.SetReadDeadline(c.deadline); err != nil {
+		t.Errorf("SetReadDeadline: %v", err)
+	}
+	if _, err := io.ReadFull(client, took); err != nil {
+		t.Errorf("reading the byte the child writes once it has taken the connection: %v; %s", err, wrote(c.said))
+	}
+	_ = client.Close()
 	if code := c.wait(t, "the child to end once the test's connection was closed"); code != childServed {
 		t.Errorf("the second account's child %s, and want it served", c.result(code))
 	}
