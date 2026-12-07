@@ -123,8 +123,10 @@ socket itself and serves until interrupted.
 | [`listen`](listen/README.md) | Serves HTTP on sockets systemd or launchd pass, or on a socket or named pipe of its own, until the context ends or it has been idle long enough. |
 | [`peer`](peer/README.md) | Says which user or account is at the other end of a Unix socket or named pipe, and closes connections from anyone you don't trust. |
 | [`caller`](caller/README.md) | Reads who a trusted front, such as `tailscale serve` or a login proxy, says the caller of a request is. |
+| [`dial`](dial/README.md) | Dials a socket or named pipe on this machine, says when nothing is serving there, waits for a service to come up, and gives an HTTP client that reaches it. |
 
-No package imports another, so use any of them alone or together. Each package README says what
+No package imports another, but for `dial`, which dials a named pipe through `peer`, so use any
+of them alone or together. Each package README says what
 its calls promise, and [pkg.go.dev](https://pkg.go.dev/github.com/birdtable/go-socket) has the
 rest.
 

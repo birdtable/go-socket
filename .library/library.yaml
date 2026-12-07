@@ -33,3 +33,8 @@ packages:
     job: "read who a request is from by the header of the proxy in front (Tailscale serve's login and capabilities, a login proxy's Remote-User), with the login fold, the name grammar and the roles a grant gives"
     banned_calls:
       - "mime.WordDecoder"
+  - package: "dial"
+    job: "dial a Unix socket or a named pipe on this machine and say when nothing serves there, apart from another account's, a file that is no socket and a busy service, wait for a service to come up, and send HTTP through that dial"
+    banned_calls:
+      - "github.com/Microsoft/go-winio.DialPipe"
+      - "github.com/Microsoft/go-winio.DialPipeContext"

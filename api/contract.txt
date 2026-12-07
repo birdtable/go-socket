@@ -1,3 +1,17 @@
+dial	TestAGetThroughClientReachesListenServe	linux,darwin,windows	A GET through Client reaches the handler listen.Serve answers with at the address, whatever host the URL names.
+dial	TestAGetThroughClientToADownServerIsErrNotRunning	linux,darwin,windows	A GET through Client to a server that is down fails with ErrNotRunning, inside the *url.Error the client returns.
+dial	TestANameThatIsNotAPipesIsRefusedBeforeTheDial	windows	Local refuses a name that is not \\.\pipe\ and a plain name with ErrAddress, before any dial.
+dial	TestASocketThisAccountMayNotConnectToIsErrPermission	linux,darwin	Local at a socket this account may not connect to fails with fs.ErrPermission wrapping EACCES, never ErrNotRunning, and Until returns it at once.
+dial	TestASocketWhoseListenerClosedIsErrNotRunning	linux,darwin	Local at a socket whose listener has closed, or at a link to one, fails with ErrNotRunning wrapping ECONNREFUSED.
+dial	TestASocketWhoseQueueIsFullIsNotErrNotRunning	linux	Local at a socket whose queue of connections is full fails with EAGAIN, never ErrNotRunning.
+dial	TestAnAddressNoSocketCouldBeAtIsRefusedBeforeTheDial	linux,darwin	Local refuses a path that is not absolute or a pipe's name with ErrAddress, and one longer than a socket's address holds with ErrPathTooLong, as Client does, before any dial.
+dial	TestDialLinksNothingOfListenNorCgo	linux,darwin,windows	dial's own build, with cgo off, on Linux, macOS and Windows, links nothing of listen, none of listen's libraries peer does not share, and no package with cgo.
+dial	TestNoFileAtThePathIsErrNotRunning	linux,darwin	Local at a path where no file is fails with ErrNotRunning wrapping ENOENT.
+dial	TestNoPipeOfTheNameIsErrNotRunning	windows	Local at a pipe's name where no pipe is fails with ErrNotRunning wrapping ERROR_FILE_NOT_FOUND.
+dial	TestSomethingAtThePathThatIsNotASocketIsErrNotSocket	linux,darwin	Local at a path that holds a plain file, a folder or a link to a file fails with ErrNotSocket, never ErrNotRunning.
+dial	TestUntilDialsAgainUntilTheServiceComesUp	linux,darwin,windows	Until dials again after each ErrNotRunning and connects at the first dial after the service listens.
+dial	TestUntilEndsWithErrNotRunningAndTheContextsError	linux,darwin,windows	Until whose context ends while nothing serves fails with both the last dial's ErrNotRunning and the context's error.
+dial	TestUntilReturnsAnyOtherFailureAtOnce	linux,darwin,windows	Until returns any failure but ErrNotRunning at once, and refuses an interval not above zero before any dial.
 listen	TestAPathWhoseLockAnotherProgramHoldsIsRefusedAndLeft	linux,darwin	Listen refuses a socket path whose lock file another program holds with ErrHeld, and leaves what is at the path as it was.
 listen	TestAPipeAlreadyAtTheNameIsRefusedWithErrHeld	windows	Listen refuses a name where a named pipe already is, whoever made it, with ErrHeld, and never joins that pipe.
 listen	TestAPipesAccessListIsTheAccountAndSystemAlone	windows	A named pipe Listen makes is owned by the account the program runs as, and that account and SYSTEM alone may open it, with nothing inherited into its access list.

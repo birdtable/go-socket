@@ -175,7 +175,9 @@ linters:
         # per-project (arch.layers.2, arch.layers.5, arch.layers.7, arch.layers.9,
         # arch.ports.1, arch.ports.2, arch.ports.8): the layer and port rows are
         # rendered from the project's layer table, never written here.
-        # layers.yaml: listen, peer and caller never import one another.
+        # layers.yaml: listen, peer and caller never import one another; dial
+        # imports peer alone of them, listen in its tests alone, and none of
+        # them imports dial.
         layer-listen:
           files: ["**/listen/**"]
           deny:
@@ -183,6 +185,8 @@ linters:
               desc: "layers.yaml: listen does not import peer"
             - pkg: github.com/birdtable/go-socket/caller
               desc: "layers.yaml: listen does not import caller"
+            - pkg: github.com/birdtable/go-socket/dial
+              desc: "layers.yaml: listen does not import dial"
         layer-peer:
           files: ["**/peer/**"]
           deny:
@@ -190,6 +194,8 @@ linters:
               desc: "layers.yaml: peer does not import listen"
             - pkg: github.com/birdtable/go-socket/caller
               desc: "layers.yaml: peer does not import caller"
+            - pkg: github.com/birdtable/go-socket/dial
+              desc: "layers.yaml: peer does not import dial"
         layer-caller:
           files: ["**/caller/**"]
           deny:
@@ -197,6 +203,18 @@ linters:
               desc: "layers.yaml: caller does not import peer"
             - pkg: github.com/birdtable/go-socket/listen
               desc: "layers.yaml: caller does not import listen"
+            - pkg: github.com/birdtable/go-socket/dial
+              desc: "layers.yaml: caller does not import dial"
+        layer-dial:
+          files: ["**/dial/**"]
+          deny:
+            - pkg: github.com/birdtable/go-socket/caller
+              desc: "layers.yaml: dial does not import caller"
+        layer-dial-build:
+          files: ["**/dial/**", "!$test"]
+          deny:
+            - pkg: github.com/birdtable/go-socket/listen
+              desc: "layers.yaml: dial does not import listen; its tests alone may"
         # layers.yaml: internal/cmd/gate, internal/cmd/measure,
         # internal/cmd/testexec and internal/cmd/testred, the repo's tasks,
         # import the standard library alone, their tests included.
