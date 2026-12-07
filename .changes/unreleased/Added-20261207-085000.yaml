@@ -1,3 +1,0 @@
-kind: Added
-body: 'dial.Local''s fs.ErrPermission for another account''s named pipe is proved on Windows, against a pipe a second local account made, by a test in peer''s external tests, which alone of peer''s files may import dial.'
-time: 2026-12-07T08:50:00.000000+00:00

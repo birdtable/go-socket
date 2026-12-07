@@ -26,7 +26,7 @@ func agentClients(t *testing.T) []agentClient {
 	if err != nil {
 		t.Fatalf("peer.AgentSSHCommand: %v", err)
 	}
-	programs := os.Getenv("ProgramFiles") //nolint:forbidigo // cli.config.3: Windows' own folder, which Windows sets for every process; a library's test has no config package
+	programs := os.Getenv("ProgramFiles")
 	return []agentClient{
 		{name: "Git for Windows", dir: filepath.Join(programs, "Git", "usr", "bin")},
 		{name: "Win32-OpenSSH", dir: filepath.Dir(filepath.FromSlash(ssh)), lists: true},

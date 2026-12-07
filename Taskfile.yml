@@ -63,6 +63,9 @@ vars:
   SYSTEMS: aix/ppc64 android/arm64 darwin/amd64 dragonfly/amd64 freebsd/amd64 illumos/amd64 linux/amd64 netbsd/amd64 openbsd/amd64 solaris/amd64 windows/amd64
   # The systems systems builds and vets on their own, on the host's GOARCH.
   BUILT: linux darwin windows freebsd
+  # The tests of peer's that run as a second account, as the gate's -other flag that test and
+  # test-release hand it: TestTheSecondAccountTestsAreLeftOutOffCIAlone finds the list here once.
+  SECOND_ACCOUNT: "-other 'TestASecondAccountThePipeDoesNotListIsRefusedAtTheDial|TestPeerOfAPipeIsASecondAccountsSIDBeforeAByteIsRead|TestPeerOfTheDiallingSideIsASecondAccountThatOwnsThePipe|TestASecondAccountsPipeIsErrPermissionThroughDialNeverErrNotRunning'"
   LINT: go tool -modfile=tools/golangci-lint.mod golangci-lint
   LINT_BUILT: go tool -modfile=tools/golangci-lint.mod -n golangci-lint
   GITLEAKS: go tool -modfile=tools/gitleaks.mod gitleaks
@@ -323,13 +326,14 @@ tasks:
       # RACE is -race where Go has a race detector for the system go builds for, and empty
       # where it has none (windows/arm64, say), which the run then says: go list -race says
       # which. Any other failure of go list stops the task with what it said, so a broken
-      # toolchain never drops the race detector. test-release and release-tests take the same.
-      RACE: &race
+      # toolchain never drops the race detector. test-release and release-tests take the same,
+      # written out in each: gragas reads no YAML anchor.
+      RACE:
         sh: |
           if out="$(CGO_ENABLED=1 go list -race -f ok runtime 2>&1)"; then echo -race; exit 0; fi
           case "$out" in *"-race is not supported on "*) ;; *) echo "$out" >&2; exit 1;; esac
     cmds:
-      # test's own run and release's are one command, test-release's an alias of
+      # test's own run and release's are one command, test-release's a copy of
       # this one, so the two are judged alike and keep what a failure leaves alike.
       # The flags and the skip are the tier's, from TIER above. test has neither
       # -count=1 nor -shuffle, either of which stops Go caching a package's pass;
@@ -403,12 +407,16 @@ tasks:
       #
       # internal/cmd/gate's test step does each of these, the shell once here gone: it adds
       # -exec, the flags and the skip to hatch's line after --, and keeps or removes the files.
-      - cmd: &test-run >-
+      #
+      # test-release runs this same command, written out there as gragas reads no YAML anchor;
+      # TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne holds the two alike by
+      # go-task's dry run, and the second account's names are the global SECOND_ACCOUNT's, once.
+      - cmd: >-
           go run ./internal/cmd/gate test -tier '{{.TIER}}' -os '{{OS}}'
           -flags '{{if eq .TIER "release"}}-count=1 -shuffle=on{{end}}'
           -skip '{{if eq .TIER "release"}}^TestTheVersionCheckRefusesAnythingButOneTag${{else}}^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing|TestAReleaseMemberIsJudgedByHatchTests)${{end}}'
           -gorace '{{if eq .TIER "test"}}atexit_sleep_ms=0{{end}}'
-          -other 'TestASecondAccountThePipeDoesNotListIsRefusedAtTheDial|TestPeerOfAPipeIsASecondAccountsSIDBeforeAByteIsRead|TestPeerOfTheDiallingSideIsASecondAccountThatOwnsThePipe|TestASecondAccountsPipeIsErrPermissionThroughDialNeverErrNotRunning'
+          {{.SECOND_ACCOUNT}}
           -- {{.HATCH}} tests --timeout {{if eq .TIER "release"}}18m30s{{else}}9m30s{{end}} --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -timeout={{if eq .TIER "release"}}18m{{else}}9m{{end}} ./...
         timeout: 10m
 
@@ -417,16 +425,31 @@ tasks:
     desc: "test as release runs it: every race test but release-tests' one, each run again (-count=1), in shuffled order."
     vars:
       TIER: release
-      RACE: *race
+      # test's RACE, written out.
+      RACE:
+        sh: |
+          if out="$(CGO_ENABLED=1 go list -race -f ok runtime 2>&1)"; then echo -race; exit 0; fi
+          case "$out" in *"-race is not supported on "*) ;; *) echo "$out" >&2; exit 1;; esac
     cmds:
-      - cmd: *test-run
+      # test's command, written out.
+      - cmd: >-
+          go run ./internal/cmd/gate test -tier '{{.TIER}}' -os '{{OS}}'
+          -flags '{{if eq .TIER "release"}}-count=1 -shuffle=on{{end}}'
+          -skip '{{if eq .TIER "release"}}^TestTheVersionCheckRefusesAnythingButOneTag${{else}}^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing|TestAReleaseMemberIsJudgedByHatchTests)${{end}}'
+          -gorace '{{if eq .TIER "test"}}atexit_sleep_ms=0{{end}}'
+          {{.SECOND_ACCOUNT}}
+          -- {{.HATCH}} tests --timeout {{if eq .TIER "release"}}18m30s{{else}}9m30s{{end}} --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -timeout={{if eq .TIER "release"}}18m{{else}}9m{{end}} ./...
         timeout: 20m
 
   release-tests:
     internal: true
     desc: The race test that test leaves to release, alone, judged by hatch tests, with -race where Go has a race detector, as test's RACE says.
     vars:
-      RACE: *race
+      # test's RACE, written out.
+      RACE:
+        sh: |
+          if out="$(CGO_ENABLED=1 go list -race -f ok runtime 2>&1)"; then echo -race; exit 0; fi
+          case "$out" in *"-race is not supported on "*) ;; *) echo "$out" >&2; exit 1;; esac
     cmds:
       # internal/cmd/gate's hatch step says where it runs without -race, and sets cgo on.
       - cmd: >-
@@ -440,18 +463,19 @@ tasks:
     generates: [.task/pass/lint]
     cmds:
       - rm -f .task/pass/lint
-      - cmd: &lint-verify '{{.LINT}} config verify'
+      - cmd: '{{.LINT}} config verify'
         timeout: 10m
       # go tool -n builds the linter for this system and prints where it is;
       # GOOS and GOARCH then reach only the runs, each of which lints the files
       # of its system. --allow-parallel-runners lets the runs, and another
       # clone's, share the linter's cache instead of refusing. internal/cmd/gate's
       # lint step starts the runs together and is red where any fails.
-      - cmd: &lint-run "go run ./internal/cmd/gate lint -built '{{.LINT_BUILT}}' {{.SYSTEMS}}"
+      - cmd: "go run ./internal/cmd/gate lint -built '{{.LINT_BUILT}}' {{.SYSTEMS}}"
         timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/lint
 
-  # lint-release is lint as release runs it: the same two commands, each with 20 minutes. Release
+  # lint-release is lint as release runs it: the same two commands, written out (gragas reads no
+  # YAML anchor), each with 20 minutes. Release
   # runs lint beside every race test again, and on a cold three-core hosted macOS runner lint's
   # 10 minutes fell with nothing hung (release-tier run 46593014979, its tests green). CI's
   # lint keeps 10 minutes. go-task takes no template in a timeout:, so each task holds its own.
@@ -461,9 +485,9 @@ tasks:
     internal: true
     desc: "lint as release runs it: the same commands, each with 20 minutes."
     cmds:
-      - cmd: *lint-verify
+      - cmd: '{{.LINT}} config verify'
         timeout: 20m
-      - cmd: *lint-run
+      - cmd: "go run ./internal/cmd/gate lint -built '{{.LINT_BUILT}}' {{.SYSTEMS}}"
         timeout: 20m
 
   # api holds the exported surface three ways, with testkit's apigate (tools/apigate.mod),

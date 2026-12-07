@@ -408,8 +408,9 @@ func keptExits(t *testing.T, path string, failed bool) {
 // TestTheReleaseTestIsSkippedByTestAndRunInRelease holds the one test test leaves to
 // release, to its function's own name, read from the function itself:
 // release-tests runs it by that name alone, and release's members include release-tests while
-// pre-push's, the leak tier's, do not. The race tests' one command is the only one with a -skip,
-// and TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne holds what each tier skips.
+// pre-push's, the leak tier's, do not. The race tests' one command, written out in test and
+// test-release, is the only one with a -skip, and
+// TestTheTestTaskTakesTestsFromTheCacheAndReleaseRunsEveryOne holds what each tier skips.
 //
 // What it costs when this fails: the test is renamed and runs in neither tier, or a -skip
 // wider than its name leaves other tests to no tier.
@@ -430,8 +431,13 @@ func TestTheReleaseTestIsSkippedByTestAndRunInRelease(t *testing.T) {
 			t.Errorf("%s does not hold %q:\n%s", c.task, c.want, taskBlock(t, file, c.task))
 		}
 	}
-	if n := strings.Count(file, "-skip "); n != 1 {
-		t.Errorf("Taskfile.yml has %d -skip flags, and wants the race tests' command's alone", n)
+	if n := strings.Count(file, "-skip "); n != 2 {
+		t.Errorf("Taskfile.yml has %d -skip flags, and wants the race tests' command's alone, in test and test-release", n)
+	}
+	for _, task := range []string{"test", "test-release"} {
+		if n := strings.Count(taskBlock(t, file, task), "-skip "); n != 1 {
+			t.Errorf("%s has %d -skip flags, and wants the race tests' command's one", task, n)
+		}
 	}
 	if strings.Contains(taskBlock(t, file, "pre-push"), "release-tests") {
 		t.Errorf("pre-push runs release-tests:\n%s", taskBlock(t, file, "pre-push"))

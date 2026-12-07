@@ -17,6 +17,12 @@
 # imports them. On Windows the job makes a local account of its own, with a password made in the
 # job and masked, for peer's tests of a second account, and deletes it after go test on every
 # path.
+#
+# The gragas job lints the module with gragas's golangci-lint preset on linux, darwin and
+# windows, and runs gragas check against the rulebook .gragas/pin.yaml pins.
+#
+# Each job holds 180 minutes, a cap on a runner a hang holds, and each step that runs a test or
+# a tool holds the job's old limit, 30 minutes, where only its own running time counts.
 name: test
 
 on:
@@ -48,7 +54,7 @@ jobs:
         # gives a runner ends cancelled with no step run; it wants a rerun, not a debug.
         os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
@@ -66,6 +72,7 @@ jobs:
       # Fetches every module go.mod names, for every system: one test builds for each with no
       # proxy.
       - name: go mod download
+        timeout-minutes: 30
         run: go mod download
       # On Windows, the second local account that peer's tests of one run as
       # (peer/secondaccount_windows_test.go), made for this job alone and deleted after go test
@@ -92,6 +99,7 @@ jobs:
           "TESTENV_OTHER_ACCOUNT_PASSWORD=$pw" >> $env:GITHUB_ENV
           "made the second account $name"
       - name: go test
+        timeout-minutes: 30
         # The race detector needs cgo, and so a C compiler. Linux and macOS always race; Windows
         # races on amd64 when go finds one, and runs without -race otherwise, which the counts
         # step says: Go has no race detector for windows/arm64.
@@ -185,6 +193,7 @@ jobs:
       # test that never ended (the one go test's -timeout stopped, whose panic names no test as
       # failed), failed package and failed build, with its output.
       - name: test counts
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: |
           j="$RUNNER_TEMP/test.json"
@@ -333,7 +342,7 @@ jobs:
   # a run here must never take a pass it did not see.
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
@@ -349,37 +358,120 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: go mod download
+        timeout-minutes: 30
         run: go mod download
       # -mod=mod would let an untidy go.mod pass the steps after this. The root module alone: go
       # mod tidy -modfile=tools/<tool>.mod would add the library's own requirements to that
       # tool's graph, which the Taskfile keeps apart, so each tools/*.mod holds what go get -tool
       # writes into an empty modfile instead.
       - name: go mod tidy -diff
+        timeout-minutes: 30
         run: go mod tidy -diff
       - name: fmt
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: go tool -modfile=tools/task.mod task --force fmt
       - name: taskfile
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: go tool -modfile=tools/task.mod task --force taskfile
       - name: systems
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: go tool -modfile=tools/task.mod task --force systems
       - name: lint
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: go tool -modfile=tools/task.mod task --force lint
       - name: api
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: go tool -modfile=tools/task.mod task --force api
       - name: vuln
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: go tool -modfile=tools/task.mod task --force vuln
       - name: licenses
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: go tool -modfile=tools/task.mod task --force licenses
       - name: size
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: go tool -modfile=tools/task.mod task --force size
       - name: secrets
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: go tool -modfile=tools/task.mod task --force secrets
+
+  # gragas: golangci-lint with .golangci.yml, gragas's preset, on linux, darwin and windows by
+  # GOOS with each linter's count, then gragas check against the rulebook .gragas/pin.yaml pins,
+  # through the golangci-lint plugin at the digest below. The lint's verdict comes last, so
+  # gragas check runs and reports even when the lint found something.
+  gragas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # gragas check reads main's history for what the change adds.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: lint, linux, darwin and windows
+        id: lint
+        timeout-minutes: 30
+        run: |
+          lint=$(CGO_ENABLED=0 go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
+          echo "lint=$lint" >> "$GITHUB_OUTPUT"
+          red=0
+          for os in linux darwin windows; do
+            echo "== lint, GOOS=$os"
+            CGO_ENABLED=0 GOOS=$os "$lint" run --allow-parallel-runners --show-stats ./... || red=1
+          done
+          echo "red=$red" >> "$GITHUB_OUTPUT"
+      - name: gragas check
+        id: check
+        timeout-minutes: 30
+        env:
+          GRAGAS_COMMIT: c2643de52fd6d1d0e2be13d558e92713792b33e7
+          PLUGIN: golangci-lint@1.0.2
+          PLUGIN_DIGEST: sha256:4f4a86c3f0bbe017410d5b7535aeb4f62f3e091b0f32db4d8fed567c00811570
+          LINT: ${{ steps.lint.outputs.lint }}
+        run: |
+          gragas=$(go tool -modfile=tools/gragas.mod -n gragas)
+          src="$RUNNER_TEMP/gragas"
+          git -c advice.detachedHead=false clone --quiet --depth 1 --branch v0.1.0-rc.2 \
+            https://github.com/birdtable/gragas.git "$src"
+          if [ "$(git -C "$src" rev-parse HEAD)" != "$GRAGAS_COMMIT" ]; then
+            echo "gragas v0.1.0-rc.2 is not $GRAGAS_COMMIT"
+            exit 1
+          fi
+          mkdir -p "$HOME/.config/gragas"
+          {
+            echo 'version: 1'
+            echo 'programs:'
+            echo "  git: $(command -v git)"
+            echo 'tool-paths:'
+            echo "  $(pwd -P):"
+            echo "    golangci-lint@2.15.0: $LINT"
+          } > "$HOME/.config/gragas/settings.yaml"
+          cat "$HOME/.config/gragas/settings.yaml"
+          "$gragas" fetch --apply
+          "$gragas" plugin add "$src/plugins/golangci-lint/1.0.2" --apply
+          "$gragas" plugin approve "$PLUGIN" --digest "$PLUGIN_DIGEST" --apply
+          code=0
+          GRAGAS_BASE_REF=origin/main "$gragas" check || code=$?
+          if [ "$code" -ne 0 ]; then echo "gragas check ended $code"; exit 1; fi
+      - name: the lint's verdict
+        if: ${{ !cancelled() && steps.lint.outputs.red != '' }}
+        env:
+          RED: ${{ steps.lint.outputs.red }}
+        run: |
+          if [ "$RED" != 0 ]; then echo "the lint found what it lists above"; exit 1; fi
