@@ -125,10 +125,9 @@ socket itself and serves until interrupted.
 | [`caller`](caller/README.md) | Reads who a trusted front, such as `tailscale serve` or a login proxy, says the caller of a request is. |
 | [`dial`](dial/README.md) | Dials a socket or named pipe on this machine, says when nothing is serving there, waits for a service to come up, and gives an HTTP client that reaches it. |
 
-No package imports another, but for `dial`, which dials a named pipe through `peer`, so use any
-of them alone or together. Each package README says what
-its calls promise, and [pkg.go.dev](https://pkg.go.dev/github.com/birdtable/go-socket) has the
-rest.
+No package imports another except `dial`, which dials a named pipe through `peer`, so use any of
+them alone or together. Each package README says what its calls promise, and
+[pkg.go.dev](https://pkg.go.dev/github.com/birdtable/go-socket) has the rest.
 
 ## Systems
 
