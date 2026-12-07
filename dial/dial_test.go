@@ -165,7 +165,11 @@ func TestAGetThroughClientReachesListenServe(t *testing.T) {
 		t.Fatal(err)
 	}
 	hello := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, "hello "+r.URL.Path)
+		if r.URL.Path != "/kiosk" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, "hello /kiosk")
 	})
 	o := listen.Options{Grace: time.Second, ReadHeaderTimeout: 10 * time.Second, KeepAlive: time.Minute}
 	served := make(chan error, 1)

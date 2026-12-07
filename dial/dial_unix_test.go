@@ -37,7 +37,8 @@ func fresh(t *testing.T) string {
 // serve listens on the socket at addr.
 func serve(t *testing.T, addr string) net.Listener {
 	t.Helper()
-	l, err := net.Listen("unix", addr)
+	var lc net.ListenConfig
+	l, err := lc.Listen(t.Context(), "unix", addr)
 	if err != nil {
 		t.Fatal(err)
 	}

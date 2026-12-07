@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"os/user"
 	"syscall"
 	"testing"
 
@@ -18,10 +19,15 @@ func fresh(t *testing.T) string {
 	return pipePrefix + "go-socket-dial-" + rand.Text()
 }
 
-// serve listens on the pipe name, as this account and for it alone.
+// serve listens on the pipe name, for this account alone, by its SID: ListenPipe refuses a pipe
+// with no SID named.
 func serve(t *testing.T, name string) net.Listener {
 	t.Helper()
-	l, err := peer.ListenPipe(name)
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := peer.ListenPipe(name, me.Uid)
 	if err != nil {
 		t.Fatal(err)
 	}
