@@ -21,7 +21,7 @@ Serve HTTP on a local socket, and know which user is calling before you read a b
 - `listen` makes a socket of its own with its mode and group set before anyone can connect, and never removes a socket another running copy holds.
 - `dial` tells "nothing is serving there" apart from every other failure, so your client knows when to start the service, and `Until` waits for it to come up.
 - `caller` reads who `tailscale serve` or a login proxy says sent a request, and believes it only as far as you know who wrote the headers.
-- Every timeout is yours to choose. None has a default.
+- Every timeout is yours to choose, with no default, but one: each dial behind `dial.Client` ends after a fixed 30 s.
 - One API on Linux, macOS and Windows: a Unix socket or a named pipe.
 
 ## Install
@@ -109,6 +109,8 @@ socket itself and serves until interrupted.
 
 No package imports another except `dial`, which dials a named pipe through `peer`, so use any of
 them alone or together. Each package's folder has a README that says what its calls promise.
+
+go-socket is built on [`coreos/go-systemd`](https://github.com/coreos/go-systemd) and [`bored-engineer/go-launchd`](https://github.com/bored-engineer/go-launchd) for the sockets systemd and launchd pass, [`docker/go-connections`](https://github.com/docker/go-connections) to make a socket with its mode and group, [`gofrs/flock`](https://github.com/gofrs/flock) for the lock beside a socket of `listen`'s own, [`Microsoft/go-winio`](https://github.com/microsoft/go-winio) for named pipes, and [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys) for the peer's user. [`go-testkit`](https://github.com/birdtable/go-testkit) is for its own tests only, and no public package imports it.
 
 ## Platforms
 
