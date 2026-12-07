@@ -10,18 +10,29 @@ import (
 	"testing"
 )
 
+// secondAccountFiles is the files of peer's tests of a second account, in order: the package's
+// own, and its external tests', which dial the second account's pipe through dial.
+func secondAccountFiles() []string {
+	return []string{
+		filepath.Join("peer", "secondaccount_windows_test.go"),
+		filepath.Join("peer", "secondaccount_dial_windows_test.go"),
+	}
+}
+
 // secondAccountNames is the names of peer's tests of a second account: every Test function of
-// peer/secondaccount_windows_test.go, read from its source, in its order.
+// secondAccountFiles, read from their source, in their order.
 func secondAccountNames(t *testing.T) []string {
 	t.Helper()
-	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join("peer", "secondaccount_windows_test.go"), nil, parser.SkipObjectResolution)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var names []string
-	for _, d := range f.Decls {
-		if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") {
-			names = append(names, fn.Name.Name)
+	for _, file := range secondAccountFiles() {
+		f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") {
+				names = append(names, fn.Name.Name)
+			}
 		}
 	}
 	return names
@@ -38,7 +49,7 @@ const refusedLine = "test: TESTENV_OTHER_ACCOUNT is unset under GitHub Actions"
 // TestTheSecondAccountTestsAreLeftOutOffCIAlone runs test, as Taskfile.yml has it, in a module of
 // its own (as TestATestMemberIsJudgedByHatchTests does) whose tests are one that passes and one
 // that fails under each name of peer's tests of a second account, which the Taskfile's list holds,
-// read from peer/secondaccount_windows_test.go. On Windows, with TESTENV_OTHER_ACCOUNT unset and
+// read from secondAccountFiles. On Windows, with TESTENV_OTHER_ACCOUNT unset and
 // no GitHub Actions, the task leaves the named tests out, says so with leftOutLine and the names,
 // and passes; under GitHub Actions (GITHUB_ACTIONS=true) it is red with refusedLine before any test
 // runs, and with TESTENV_OTHER_ACCOUNT set it runs them, red here. On any other system, where the
@@ -51,8 +62,8 @@ const refusedLine = "test: TESTENV_OTHER_ACCOUNT is unset under GitHub Actions"
 func TestTheSecondAccountTestsAreLeftOutOffCIAlone(t *testing.T) {
 	t.Parallel()
 	names := secondAccountNames(t)
-	if len(names) != 3 {
-		t.Fatalf("peer/secondaccount_windows_test.go has the tests %q, and want the three of a second account", names)
+	if len(names) != 4 {
+		t.Fatalf("peer's files of a second account have the tests %q, and want the four of a second account", names)
 	}
 	taskfile, err := os.ReadFile("Taskfile.yml")
 	if err != nil {
