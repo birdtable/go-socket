@@ -40,6 +40,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
     env:
       GOFLAGS: -mod=mod
       GOPROXY: https://proxy.golang.org
@@ -93,7 +94,7 @@ jobs:
       # The tier through the pinned go-task, as a person runs it: every member, none skipped.
       - name: release
         # 40 minutes, three times the slowest job of the first green run (6m42s, 12m40s,
-        # 4m33s), on the step that runs the tier; the job keeps GitHub's default.
+        # 4m33s), on the step that runs the tier; the job holds 180, a cap on a hang.
         timeout-minutes: 40
         env:
           VERSION: ${{ inputs.version }}

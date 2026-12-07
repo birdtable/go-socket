@@ -93,32 +93,56 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 	}
 }
 
-// TestNoWorkflowJobHoldsATimeLimitOfItsOwn holds every workflow's time limits to its steps: no job
-// holds a timeout-minutes of its own, so GitHub's default applies to the job, and each step that
-// runs go, a test or a tool through go tool, holds one, where only that step's running time
-// counts.
+// TestEveryWorkflowJobHoldsThreeHoursAndEachGoStepItsOwnLimit holds every workflow's time limits:
+// each job holds timeout-minutes: 180, a cap on a runner held by a hang, and each step that runs
+// go, a test or a tool through go tool holds a limit of its own, where only that step's running
+// time counts. A job that calls a reusable workflow is the one left out: GitHub takes no
+// timeout-minutes there, and the called workflow's jobs hold their own.
 //
-// What it costs when this fails: a job's own limit counts the time its runner took to start and
-// the steps that run nothing, and ends a run that was well within its tests' time; or a step
-// that runs the tests or a tool runs with no limit but the job's default.
-func TestNoWorkflowJobHoldsATimeLimitOfItsOwn(t *testing.T) {
+// What it costs when this fails: a hung job holds its runner for GitHub's six hours, a macOS one
+// among birdtable's few; a job's tight limit counts the time its runner took to start and ends a
+// run that was well within its tests' time; or a step that runs the tests or a tool runs with no
+// limit but the job's.
+func TestEveryWorkflowJobHoldsThreeHoursAndEachGoStepItsOwnLimit(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob(filepath.Join(".github", "workflows", "*.yml"))
 	if err != nil || len(files) < 2 {
 		t.Fatalf("workflows: %v, %v, and want test.yml, public-text.yml and release-tier.yml at least", files, err)
 	}
-	jobLimit := regexp.MustCompile(`(?m)^    timeout-minutes:`)
+	jobStart := regexp.MustCompile(`(?m)^  ([a-z][a-z0-9-]*):\n`)
+	jobLimit := regexp.MustCompile(`(?m)^    timeout-minutes: .*$`)
 	runsGo := regexp.MustCompile(`(?m)(^|[\s$(])go (tool|test|mod|run|build|vet|env|list)\b`)
 	for _, f := range files {
 		name := filepath.Base(f)
 		text := workflowText(t, name)
-		if jobLimit.MatchString(text) {
-			t.Errorf("%s: a job holds a timeout-minutes of its own, and want it on the steps that run a test or a tool", name)
+		_, jobs, ok := strings.Cut(text, "\njobs:\n")
+		if !ok {
+			t.Fatalf("%s has no jobs", name)
 		}
-		_, jobs, _ := strings.Cut(text, "\njobs:\n")
-		for step := range strings.SplitSeq(jobs, "\n      - ") {
-			if runsGo.MatchString(step) && !strings.Contains(step, "\n        timeout-minutes: ") {
-				t.Errorf("%s: a step that runs go holds no timeout-minutes:\n%s", name, step)
+		starts := jobStart.FindAllStringSubmatchIndex(jobs, -1)
+		if len(starts) == 0 {
+			t.Fatalf("%s: no job found under jobs:", name)
+		}
+		for i, s := range starts {
+			end := len(jobs)
+			if i+1 < len(starts) {
+				end = starts[i+1][0]
+			}
+			job, body := jobs[s[2]:s[3]], jobs[s[1]:end]
+			limits := jobLimit.FindAllString(body, -1)
+			if strings.HasPrefix(body, "    uses: ") || strings.Contains(body, "\n    uses: ") {
+				if len(limits) != 0 {
+					t.Errorf("%s: job %s calls a reusable workflow and holds %q, which GitHub refuses there", name, job, limits)
+				}
+				continue
+			}
+			if !slices.Equal(limits, []string{"    timeout-minutes: 180"}) {
+				t.Errorf("%s: job %s holds the job limits %q, and wants timeout-minutes: 180 alone", name, job, limits)
+			}
+			for step := range strings.SplitSeq(body, "\n      - ") {
+				if runsGo.MatchString(step) && !strings.Contains(step, "\n        timeout-minutes: ") {
+					t.Errorf("%s: job %s has a step that runs go with no timeout-minutes of its own:\n%s", name, job, step)
+				}
 			}
 		}
 	}

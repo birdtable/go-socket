@@ -22,6 +22,11 @@ issues:
   max-same-issues: 0
   # gates.plants.10: a second hit on one line still shows.
   uniq-by-line: false
+  # go-socket: the preset's first adoption, as its README says: only what a change adds after the
+  # commit the adoption lands on is reported. The code before it holds 153 findings of the preset's
+  # rules over linux, darwin and windows; the rev is main's last commit before it, since main takes
+  # a pull request as one squashed commit.
+  new-from-rev: 17b7ede556bae1a295430fc0e11e93fe442d5b87
 
 linters:
   default: standard # errcheck, govet, ineffassign, staticcheck, unused

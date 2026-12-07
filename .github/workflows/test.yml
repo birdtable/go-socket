@@ -21,8 +21,8 @@
 # The gragas job lints the module with gragas's golangci-lint preset on linux, darwin and
 # windows, and runs gragas check against the rulebook .gragas/pin.yaml pins.
 #
-# No job holds a time limit of its own, so GitHub's default applies to the job: each step that
-# runs a test or a tool holds the job's old limit, where only its own running time counts.
+# Each job holds 180 minutes, a cap on a runner a hang holds, and each step that runs a test or
+# a tool holds the job's old limit, 30 minutes, where only its own running time counts.
 name: test
 
 on:
@@ -54,6 +54,7 @@ jobs:
         # gives a runner ends cancelled with no step run; it wants a rerun, not a debug.
         os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
@@ -341,6 +342,7 @@ jobs:
   # a run here must never take a pass it did not see.
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
@@ -408,6 +410,7 @@ jobs:
   # gragas check runs and reports even when the lint found something.
   gragas:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
