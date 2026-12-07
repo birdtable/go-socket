@@ -2,6 +2,7 @@ package dial
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -43,8 +44,7 @@ func client(addr string, bound time.Duration, checks []func(net.Conn) error) (*h
 			c, err := Local(ctx, addr)
 			for i := 0; err == nil && i < len(checks); i++ {
 				if err = checks[i](c); err != nil {
-					_ = c.Close()
-					return nil, fmt.Errorf("dial.Client(%q): a check refused the connection: %w", addr, err)
+					return nil, errors.Join(fmt.Errorf("dial.Client(%q): a check refused the connection: %w", addr, err), c.Close())
 				}
 			}
 			return c, err
