@@ -119,7 +119,8 @@ func TestAGetThroughClientAtABusyPipeLeavesNoDialRunning(t *testing.T) {
 		dialled <- err
 		return conn, err
 	}
-	ctx, cancel := context.WithTimeout(soon(t), 50*time.Millisecond)
+	guard := soon(t)
+	ctx, cancel := context.WithTimeout(guard, 50*time.Millisecond)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://local/", nil)
 	if err != nil {
@@ -137,7 +138,7 @@ func TestAGetThroughClientAtABusyPipeLeavesNoDialRunning(t *testing.T) {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("the dial behind the GET ended with %v, and want its bound's context.DeadlineExceeded", err)
 		}
-	case <-time.After(10 * time.Second):
-		t.Errorf("the dial behind the GET still runs 10 s after its bound of 200 ms")
+	case <-guard.Done():
+		t.Errorf("the dial behind the GET still runs when the test's guard ends, long after its bound of 200 ms")
 	}
 }

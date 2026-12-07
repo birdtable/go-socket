@@ -65,7 +65,7 @@ vars:
   BUILT: linux darwin windows freebsd
   # The tests of peer's that run as a second account, as the gate's -other flag that test and
   # test-release hand it: TestTheSecondAccountTestsAreLeftOutOffCIAlone finds the list here once.
-  SECOND_ACCOUNT: "-other 'TestASecondAccountThePipeDoesNotListIsRefusedAtTheDial|TestPeerOfAPipeIsASecondAccountsSIDBeforeAByteIsRead|TestPeerOfTheDiallingSideIsASecondAccountThatOwnsThePipe'"
+  SECOND_ACCOUNT: "-other 'TestASecondAccountThePipeDoesNotListIsRefusedAtTheDial|TestPeerOfAPipeIsASecondAccountsSIDBeforeAByteIsRead|TestPeerOfTheDiallingSideIsASecondAccountThatOwnsThePipe|TestASecondAccountsPipeIsErrPermissionThroughDialNeverErrNotRunning'"
   LINT: go tool -modfile=tools/golangci-lint.mod golangci-lint
   LINT_BUILT: go tool -modfile=tools/golangci-lint.mod -n golangci-lint
   GITLEAKS: go tool -modfile=tools/gitleaks.mod gitleaks
@@ -397,9 +397,9 @@ tasks:
       # test-release runs every test again with the pause, so a race only the pause shows is
       # still red before a tag. A binary that found a race exits 66 in both.
       #
-      # peer's tests of a second account (peer/secondaccount_windows_test.go) run as a second
+      # peer's tests of a second account (peer/secondaccount*_windows_test.go) run as a second
       # local account, named by TESTENV_OTHER_ACCOUNT, and are red where it is unset, as they
-      # skip nothing. On Windows with it unset, both tiers leave the three out by name, in the
+      # skip nothing. On Windows with it unset, both tiers leave the four out by name, in the
       # skip, and say so with the names; under GitHub Actions the tier is red instead, before
       # any test runs, as every Windows job there makes the account first, so no CI job passes
       # with them left out. TestTheSecondAccountTestsAreLeftOutOffCIAlone holds both, and the

@@ -275,7 +275,7 @@ linters:
         # layers.yaml, so they are written here by hand.
         # layers.yaml: listen, peer and caller never import one another; dial
         # imports peer alone of them, listen in its tests alone, and none of
-        # them imports dial.
+        # them imports dial but peer's tests, in layer-peer-build's rows.
         layer-listen:
           files: ["**/listen/**"]
           deny:
@@ -292,8 +292,11 @@ linters:
               desc: "layers.yaml: peer does not import listen"
             - pkg: github.com/birdtable/go-socket/caller
               desc: "layers.yaml: peer does not import caller"
+        layer-peer-build:
+          files: ["**/peer/**", "!$test"]
+          deny:
             - pkg: github.com/birdtable/go-socket/dial
-              desc: "layers.yaml: peer does not import dial"
+              desc: "layers.yaml: peer does not import dial; its tests alone may"
         layer-caller:
           files: ["**/caller/**"]
           deny:

@@ -32,9 +32,6 @@ func check(addr string) error {
 // waits for a pipe whose every instance is busy (ERROR_PIPE_BUSY) until ctx ends, and then the
 // error is ctx's.
 func local(ctx context.Context, addr string) (net.Conn, error) {
-	if err := check(addr); err != nil {
-		return nil, err
-	}
 	c, err := peer.DialPipe(ctx, addr)
 	if err != nil {
 		return nil, refused(err)

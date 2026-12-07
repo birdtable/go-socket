@@ -8,6 +8,7 @@ dial	TestASocketThisAccountMayNotConnectToIsErrPermission	linux,darwin	Local at 
 dial	TestASocketWhoseListenerClosedIsErrNotRunning	linux,darwin	Local at a socket whose listener has closed, or at a link to one, fails with ErrNotRunning wrapping ECONNREFUSED.
 dial	TestASocketWhoseQueueIsFullIsBusyOnLinuxAndNotRunningOnMacOS	linux,darwin	Local at a socket whose queue of connections is full fails on Linux with EAGAIN, never ErrNotRunning, and on macOS with ECONNREFUSED, as ErrNotRunning.
 dial	TestAnAddressNoSocketCouldBeAtIsRefusedBeforeTheDial	linux,darwin	Local refuses a path that is not absolute or a pipe's name with ErrAddress, and one longer than a socket's address holds with ErrPathTooLong, as Client does, before any dial.
+dial	TestClientRefusesANilCheckByName	linux,darwin,windows	Client refuses a nil check, by name and before any client is made.
 dial	TestDialLinksNothingOfListenNorCgo	linux,darwin,windows	dial's own build, with cgo off, on Linux, macOS and Windows, links nothing of listen, none of listen's libraries peer does not share, and no package with cgo.
 dial	TestNoFileAtThePathIsErrNotRunning	linux,darwin	Local at a path where no file is fails with ErrNotRunning wrapping ENOENT.
 dial	TestNoPipeOfTheNameIsErrNotRunning	windows	Local at a pipe's name where no pipe is fails with ErrNotRunning wrapping ERROR_FILE_NOT_FOUND.
@@ -30,6 +31,7 @@ listen	TestServeLeavesTheTwoNewFieldsAtZeroAsTheyWere	linux,darwin,windows	Serve
 listen	TestServeReadTimeoutAndMaxHeaderBytesAreTheCallers	linux,darwin,windows	Serve closes a connection whose body comes slower than Options.ReadTimeout, answers 431 to a header well over Options.MaxHeaderBytes (http.Server's limit, which also reads up to 4096 bytes more, the request line included), and refuses either below zero by name with the listeners left open.
 listen	TestSomethingAtThePathThatIsNotASocketIsLeft	linux,darwin	Listen refuses a path that holds something other than a socket, and leaves it as it was.
 peer	TestASecondAccountThePipeDoesNotListIsRefusedAtTheDial	windows	A second local account that dials a named pipe whose ListenPipe listed only another SID is refused at the dial with ERROR_ACCESS_DENIED, and the listener accepts nothing.
+peer	TestASecondAccountsPipeIsErrPermissionThroughDialNeverErrNotRunning	windows	dial.Local at a named pipe a second local account made, listing itself alone, fails with fs.ErrPermission wrapping ERROR_ACCESS_DENIED, never dial.ErrNotRunning, and dial.Until returns it at once.
 peer	TestListenerRefusesAPeerWhoseUserCannotBeRead	linux,darwin	Listener refuses at accept a connection whose peer's user PeerOf cannot read, whatever principals it trusts.
 peer	TestListenerRefusesAStrangerBeforeAByteIsRead	linux,darwin	Listener closes a connection whose peer is not among the principals it trusts before the server reads a byte of it.
 peer	TestPeerOfAConnectionThatIsNotAPipeCannotSay	windows	PeerOf is ErrCannotSay on Windows for a connection that is not a named pipe's.
