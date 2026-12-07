@@ -19,11 +19,14 @@ import (
 // BSDs' are 104, so 103.
 const sunPath = len(syscall.RawSockaddrUnix{}.Path) - 1
 
-// check refuses addr, before any dial, when no socket could be at it: a pipe's name, a path that
-// is not absolute, or one longer than a Unix socket's address holds here.
+// check refuses addr, before any dial, when no socket could be at it: a pipe's name, a path with
+// a NUL in it, one that is not absolute, or one longer than a Unix socket's address holds here.
 func check(addr string) error {
 	if strings.HasPrefix(addr, `\`) {
 		return fmt.Errorf("a pipe's name is Windows' alone, and here Local takes a socket's path: %w", ErrAddress)
+	}
+	if strings.IndexByte(addr, 0) >= 0 {
+		return fmt.Errorf("the path holds a NUL, where the kernel would cut it short: %w", ErrAddress)
 	}
 	if !filepath.IsAbs(addr) {
 		return fmt.Errorf("the path is not absolute: %w", ErrAddress)
