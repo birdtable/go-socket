@@ -1,5 +1,5 @@
 dial	TestAGetThroughClientAtABusyPipeLeavesNoDialRunning	windows	A GET through Client under a short context at a pipe whose every instance is busy returns with the context's end, and the dial behind it ends by its bound, connecting nothing.
-dial	TestAGetThroughClientFailsWithItsChecksError	linux,darwin,windows	A check given to Client is called with each new connection before a request is sent on it, and one that fails closes it, as the server reads its end, and fails the GET with its error, inside the *url.Error.
+dial	TestAGetThroughClientFailsWithItsChecksError	linux,darwin,windows	A check given to Client is called with each new connection before a request is sent on it, and one that fails closes it and fails the GET with its error, inside the *url.Error.
 dial	TestAGetThroughClientReachesListenServe	linux,darwin,windows	A GET through Client reaches the handler listen.Serve answers with at the address, whatever host the URL names.
 dial	TestAGetThroughClientToADownServerIsErrNotRunning	linux,darwin,windows	A GET through Client to a server that is down fails with ErrNotRunning, inside the *url.Error the client returns.
 dial	TestANameThatIsNotAPipesIsRefusedBeforeTheDial	windows	Local refuses a name that is not \\.\pipe\ and a plain name with ErrAddress, before any dial.
