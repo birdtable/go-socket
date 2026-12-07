@@ -51,13 +51,13 @@ the connect is refused does it look at what the path holds, following a link as 
   end reads as not running too. An interval not above zero is refused before any dial.
 - **`Client(addr, checks...)`** is an `*http.Client` that sends every request to the server at
   `addr`, whatever host its URL names, so a program writes one fixed base URL, such as
-  `http://local/`. It uses no proxy. An address `Local` refuses before a dial is refused here, by
-  name, and no client is made. A request to a server that is down fails with `ErrNotRunning`
-  inside the `*url.Error` the client returns. A request ends with its context, and the dial
-  behind it ends within 30 s: net/http dials with a context the request's end does not reach,
-  and on Windows a dial at a busy pipe would otherwise go on. Each check is called with each new
-  connection before a request is sent on it; one that fails closes the connection and fails the
-  request with its error.
+  `http://local/`. It uses no proxy. An address `Local` refuses before a dial, or a nil check, is
+  refused here, by name, and no client is made. A request to a server that is down fails with
+  `ErrNotRunning` inside the `*url.Error` the client returns. A request ends with its context, and
+  the dial behind it ends within 30 s: net/http dials with a context the request's end does not
+  reach, and on Windows a dial at a busy pipe would otherwise go on. Each check is called with each
+  new connection before a request is sent on it; one that fails closes the connection and fails
+  the request with its error.
 
 A dial reaches whoever holds the address. On Unix the folder's mode guards the path; on Windows
 any account may make a pipe of a name first. `peer.PeerOf` on a connection from `Local` or

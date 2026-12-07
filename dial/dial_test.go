@@ -241,15 +241,42 @@ func TestClientRefusesAnUnusableAddressByName(t *testing.T) {
 	}
 }
 
+// Client refuses a nil check, by name and before any client is made, and a check after it is
+// never reached.
+//
+// What it costs when this fails: a nil check panics at the first request, on the transport's own
+// goroutine, where the program cannot recover it.
+func TestClientRefusesANilCheckByName(t *testing.T) {
+	t.Parallel()
+	addr := fresh(t)
+	fine := func(net.Conn) error { return nil }
+	client, err := Client(addr, fine, nil, fine)
+	if client != nil || err == nil || !strings.Contains(err.Error(), "dial.Client(") || !strings.Contains(err.Error(), "check 2 of 3 is nil") {
+		t.Errorf("Client with its second check nil: %v, %v, and want no client and an error naming Client and check 2 of 3", client, err)
+	}
+}
+
 // A check given to Client is called with each new connection before a request is sent on it, and
-// one that fails closes the connection and fails the GET with its error, inside the *url.Error.
+// one that fails closes the connection, as the server reads its end, and fails the GET with its
+// error, inside the *url.Error.
 //
 // What it costs when this fails: a program cannot refuse a listener at its address that is not its
-// service's, as another account's pipe made first, and sends its requests to whoever made it.
+// service's, as another account's pipe made first, and sends its requests to whoever made it; or
+// the connection it refused stays open to that listener.
 func TestAGetThroughClientFailsWithItsChecksError(t *testing.T) {
 	t.Parallel()
 	addr := fresh(t)
-	accepting(t, addr)
+	l := serve(t, addr)
+	t.Cleanup(func() { _ = l.Close() })
+	ended := make(chan error, 1)
+	go func() {
+		c, err := l.Accept()
+		if err == nil {
+			_, err = c.Read(make([]byte, 1))
+			_ = c.Close()
+		}
+		ended <- err
+	}()
 	refuse := errors.New("not the service's own listener")
 	var checked atomic.Int32
 	client, err := Client(addr, func(c net.Conn) error {
@@ -263,7 +290,8 @@ func TestAGetThroughClientFailsWithItsChecksError(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(soon(t), http.MethodGet, "http://local/", nil)
+	guard := soon(t)
+	req, err := http.NewRequestWithContext(guard, http.MethodGet, "http://local/", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,6 +302,14 @@ func TestAGetThroughClientFailsWithItsChecksError(t *testing.T) {
 	var u *url.Error
 	if !errors.As(err, &u) || !errors.Is(err, refuse) || checked.Load() != 1 {
 		t.Errorf("a GET through Client whose check refuses, checked %d times: %v, and want a *url.Error wrapping the check's error, checked once", checked.Load(), err)
+	}
+	select {
+	case err := <-ended:
+		if !errors.Is(err, io.EOF) {
+			t.Errorf("the server's read of the connection the check refused: %v, and want io.EOF, its end", err)
+		}
+	case <-guard.Done():
+		t.Errorf("the connection the check refused is still open when the test's guard ends")
 	}
 }
 

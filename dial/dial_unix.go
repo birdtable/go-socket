@@ -39,9 +39,6 @@ func check(addr string) error {
 
 // local is Local on Unix: the socket at the absolute path addr, or why not.
 func local(ctx context.Context, addr string) (net.Conn, error) {
-	if err := check(addr); err != nil {
-		return nil, err
-	}
 	var d net.Dialer
 	c, err := d.DialContext(ctx, "unix", addr)
 	if err != nil {

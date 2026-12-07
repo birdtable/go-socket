@@ -63,6 +63,9 @@ var errEvery = errors.New("the interval between dials must be above zero")
 // A dial reaches whoever holds addr: on Windows any account may make a pipe of a name first, and
 // peer.PeerOf on the connection names who holds it.
 func Local(ctx context.Context, addr string) (net.Conn, error) {
+	if err := check(addr); err != nil {
+		return nil, fmt.Errorf("dial.Local(%q): %w", addr, err)
+	}
 	c, err := local(ctx, addr)
 	if err != nil {
 		return nil, fmt.Errorf("dial.Local(%q): %w", addr, err)
