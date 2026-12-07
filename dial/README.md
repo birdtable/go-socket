@@ -56,8 +56,9 @@ the connect is refused does it look at what the path holds, following a link as 
 
 Another account's socket is proved on Linux and macOS with a socket whose mode is 0, which
 `connect` refuses as it refuses another account's 0600 socket. On Windows, another account's
-pipe gives `ERROR_ACCESS_DENIED`, returned as it is, which matches `fs.ErrPermission`; no run
-against a second account proves that yet.
+pipe gives `ERROR_ACCESS_DENIED`, returned as it is, which matches `fs.ErrPermission`: proved
+against a pipe that a second local account made, listing itself alone, by peer's tests, which
+start a process as that account.
 
 ## Libraries looked at
 

@@ -393,9 +393,9 @@ tasks:
       # test-release runs every test again with the pause, so a race only the pause shows is
       # still red before a tag. A binary that found a race exits 66 in both.
       #
-      # peer's tests of a second account (peer/secondaccount_windows_test.go) run as a second
+      # peer's tests of a second account (peer/secondaccount*_windows_test.go) run as a second
       # local account, named by TESTENV_OTHER_ACCOUNT, and are red where it is unset, as they
-      # skip nothing. On Windows with it unset, both tiers leave the three out by name, in the
+      # skip nothing. On Windows with it unset, both tiers leave the four out by name, in the
       # skip, and say so with the names; under GitHub Actions the tier is red instead, before
       # any test runs, as every Windows job there makes the account first, so no CI job passes
       # with them left out. TestTheSecondAccountTestsAreLeftOutOffCIAlone holds both, and the
@@ -408,7 +408,7 @@ tasks:
           -flags '{{if eq .TIER "release"}}-count=1 -shuffle=on{{end}}'
           -skip '{{if eq .TIER "release"}}^TestTheVersionCheckRefusesAnythingButOneTag${{else}}^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing|TestAReleaseMemberIsJudgedByHatchTests)${{end}}'
           -gorace '{{if eq .TIER "test"}}atexit_sleep_ms=0{{end}}'
-          -other 'TestASecondAccountThePipeDoesNotListIsRefusedAtTheDial|TestPeerOfAPipeIsASecondAccountsSIDBeforeAByteIsRead|TestPeerOfTheDiallingSideIsASecondAccountThatOwnsThePipe'
+          -other 'TestASecondAccountThePipeDoesNotListIsRefusedAtTheDial|TestPeerOfAPipeIsASecondAccountsSIDBeforeAByteIsRead|TestPeerOfTheDiallingSideIsASecondAccountThatOwnsThePipe|TestASecondAccountsPipeIsErrPermissionThroughDialNeverErrNotRunning'
           -- {{.HATCH}} tests --timeout {{if eq .TIER "release"}}18m30s{{else}}9m30s{{end}} --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -timeout={{if eq .TIER "release"}}18m{{else}}9m{{end}} ./...
         timeout: 10m
 
