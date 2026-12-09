@@ -1548,6 +1548,7 @@ func TestCIRunsTheTestsAloneInOneMacOSJob(t *testing.T) {
 // verdict. A dispatch, a diff git can't read and an empty diff all run every job. The diff runs
 // with --no-renames, so a rename names its old path too: git diff's default prints only the new
 // one, and a code file renamed under .changes/ would read as a changelog change.
+// The job's one output, code, is that step's own, so no constant can stand in for the filter.
 // TestCIRunsOnAllThreeSystemsForAPullRequest admits the EVENT line this script reads, and this
 // test holds what the script does with it.
 //
@@ -1555,7 +1556,10 @@ func TestCIRunsTheTestsAloneInOneMacOSJob(t *testing.T) {
 // lint and no gragas, because a wider filter called it a changelog change, and the run is green.
 func TestCISkipsOnlyAPullRequestThatChangesTheChangelogAlone(t *testing.T) {
 	t.Parallel()
-	const want = `        env:
+	const want = `      - id: diff
+        timeout-minutes: 2
+        shell: bash
+        env:
           EVENT: ${{ github.event_name }}
         run: |
           code=true
@@ -1577,6 +1581,11 @@ func TestCISkipsOnlyAPullRequestThatChangesTheChangelogAlone(t *testing.T) {
 	if n := strings.Count(scope, want); n != 1 {
 		t.Errorf("test.yml's scope job holds its diff step's script %d times, and wants it once, "+
 			"exactly:\n%s\nThe job:\n%s", n, want, scope)
+	}
+	const output = "    outputs:\n      code: ${{ steps.diff.outputs.code }}\n    steps:\n"
+	if n := strings.Count(scope, "outputs"); !strings.Contains(scope, output) || n != 2 {
+		t.Errorf("test.yml's scope job names outputs %d times, and wants one output, the diff "+
+			"step's code, exactly:\n%s\nThe job:\n%s", n, output, scope)
 	}
 	if n := strings.Count(scope, "code=false"); n != 1 {
 		t.Errorf("test.yml's scope job sets code=false %d times, and wants it once, in the "+
