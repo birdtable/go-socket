@@ -1568,6 +1568,9 @@ func TestCISkipsOnlyAPullRequestThatChangesTheChangelogAlone(t *testing.T) {
         run: |
           code=true
           if [ "$EVENT" = pull_request ]; then
+            # The pull request's merge commit against its first parent, main: exactly what the
+            # pull request changes. --no-renames names both sides of a rename, so a code file
+            # moved under .changes/ still counts as code.
             files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
             if [ -n "$files" ] &&
               ! grep -qvE '^(CHANGELOG\.md|\.changes/.+)$' <<<"$files"; then
