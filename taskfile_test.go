@@ -1453,7 +1453,7 @@ func TestCIRunsOnAllThreeSystemsForAPullRequest(t *testing.T) {
 	}
 	for where, text := range texts {
 		for line := range strings.Lines(text) {
-			code, _, _ := strings.Cut(line, "#")
+			code := cutComment(line)
 			if !strings.Contains(code, "github.event_name") {
 				continue
 			}
@@ -1466,8 +1466,45 @@ func TestCIRunsOnAllThreeSystemsForAPullRequest(t *testing.T) {
 	}
 }
 
+// cutComment is line without its comment: from a # that starts the line or follows a space or a
+// tab, which is where YAML and bash both start one. A # inside a word, as in
+// "$GITHUB_OUTPUT"#$(...), is the word's own to bash, and stays.
+func cutComment(line string) string {
+	for i := range len(line) {
+		if line[i] == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
+			return line[:i]
+		}
+	}
+	return line
+}
+
+// TestCIJobsCutsACommentOnlyWhereYAMLAndBashStartOne holds cutComment to a comment's start: a #
+// at the line's start or after a space, and not one inside a word, which bash runs.
+//
+// What it costs when this fails: a line of test.yml with a tail after a # inside a word reads to
+// the CI tests as the line before it, as a step that writes code=false to the job's output behind
+// the held echo, and the tests pass a script that skips every pull request's jobs.
+func TestCIJobsCutsACommentOnlyWhereYAMLAndBashStartOne(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ line, want string }{
+		{"# a comment\n", ""},
+		{"    # a comment\n", "    "},
+		{"      - uses: actions/checkout@3d3c42e # v7.0.1\n", "      - uses: actions/checkout@3d3c42e "},
+		{"\tx: 1\t# a comment\n", "\tx: 1\t"},
+		{
+			`          echo "code=$code" >> "$GITHUB_OUTPUT"#$(echo code=false >> "$GITHUB_OUTPUT")` + "\n",
+			`          echo "code=$code" >> "$GITHUB_OUTPUT"#$(echo code=false >> "$GITHUB_OUTPUT")` + "\n",
+		},
+		{"          echo $#\n", "          echo $#\n"},
+	} {
+		if got := cutComment(c.line); got != c.want {
+			t.Errorf("cutComment(%q) = %q, and wants %q", c.line, got, c.want)
+		}
+	}
+}
+
 // ciJobs returns each job of .github/workflows/test.yml by its name, its lines with every comment
-// cut, so a word in a comment never passes for a setting.
+// cut by cutComment, so a word in a comment never passes for a setting.
 func ciJobs(t *testing.T) map[string]string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
@@ -1482,7 +1519,7 @@ func ciJobs(t *testing.T) map[string]string {
 	jobs := map[string]string{}
 	name := ""
 	for line := range strings.Lines(body) {
-		code, _, _ := strings.Cut(line, "#")
+		code := cutComment(line)
 		code = strings.TrimRight(code, " \r\n")
 		switch m := jobName.FindStringSubmatch(code); {
 		case strings.TrimSpace(code) == "":
@@ -1571,7 +1608,7 @@ func TestCISkipsOnlyAPullRequestThatChangesTheChangelogAlone(t *testing.T) {
           if [ "$EVENT" = pull_request ]; then
             files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
             if [ -n "$files" ] &&
-              ! printf '%s\n' "$files" | grep -qvE '^(CHANGELOG\.md|\.changes/.+)$'; then
+              ! grep -qvE '^(CHANGELOG\.md|\.changes/.+)$' <<<"$files"; then
               code=false
             fi
           fi
@@ -1595,6 +1632,81 @@ func TestCISkipsOnlyAPullRequestThatChangesTheChangelogAlone(t *testing.T) {
 	if n := strings.Count(scope, "code=false"); n != 1 {
 		t.Errorf("test.yml's scope job sets code=false %d times, and wants it once, in the "+
 			"changelog filter:\n%s", n, scope)
+	}
+}
+
+// TestCIScopesAPullRequestThatChangesCodeAsCodeHoweverManyFilesItChanges runs the scope job's diff
+// step as the job does, with bash -e -o pipefail, its script read from test.yml as written, and a
+// stand-in git that prints the pull request's files: one code path, then thousands of the
+// changelog's, which wants code=true; and the changelog's alone, which wants code=false. The
+// filter reads the list from a here-string, not a pipe: grep -q leaves at the first code path, a
+// printf still writing a long list into the pipe dies on it, and pipefail turned that into "every
+// file is the changelog's". Where git is Git for Windows', the step's bash is the bin/bash.exe
+// beside it, as a workflow's shell: bash is on Windows.
+//
+// What it costs when this fails: a pull request that changes code and a long list of other files,
+// as a corpus or a vendored tree does, lands on a run with no test, no lint and no gragas, and the
+// run is green.
+func TestCIScopesAPullRequestThatChangesCodeAsCodeHoweverManyFilesItChanges(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, step, ok := strings.Cut(string(raw), "\n      - id: diff\n")
+	_, run, ok2 := strings.Cut(step, "\n        run: |\n")
+	if !ok || !ok2 {
+		t.Fatal("test.yml's scope job has no diff step with a run: | script")
+	}
+	script := ""
+	for line := range strings.Lines(run) {
+		if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, strings.Repeat(" ", 10)) {
+			break
+		}
+		script += strings.TrimPrefix(line, strings.Repeat(" ", 10))
+	}
+	bash := "bash"
+	if git, err := exec.LookPath("git"); err == nil {
+		// Git for Windows' git.exe is in cmd\, bin\ or ucrt64\bin\ under its root.
+		for d, i := filepath.Dir(git), 0; i < 3 && bash == "bash"; d, i = filepath.Dir(d), i+1 {
+			b := filepath.Join(d, "bin", "bash.exe")
+			if _, err := os.Stat(b); err == nil {
+				bash = b
+			}
+		}
+	}
+	changelog := ""
+	for i := range 5000 {
+		changelog += fmt.Sprintf(".changes/unreleased/Changed-20261209-%05d-a-long-name.yaml\n", i)
+	}
+	for _, c := range []struct{ name, files, want string }{
+		{"one code path and 5,000 of the changelog's", "cmd/kiosk/main.go\n" + changelog, "code=true\n"},
+		{"5,000 of the changelog's alone", changelog, "code=false\n"},
+	} {
+		dir := t.TempDir()
+		files, output := filepath.Join(dir, "files"), filepath.Join(dir, "output")
+		if err := os.WriteFile(files, []byte(c.files), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stand := "git() { cat \"$FILES\"; }\n"
+		if err := os.WriteFile(filepath.Join(dir, "step.sh"), []byte(stand+script), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), bash, "--noprofile", "--norc", "-e", "-o", "pipefail", "step.sh")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "EVENT=pull_request", "FILES="+filepath.ToSlash(files),
+			"GITHUB_OUTPUT="+filepath.ToSlash(output))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("test.yml's diff step, for %s: %v\n%.500s", c.name, err, out)
+		}
+		got, err := os.ReadFile(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != c.want {
+			t.Errorf("test.yml's diff step, run as the job runs it, for a pull request of %s, "+
+				"writes %q, and wants %q", c.name, got, c.want)
+		}
 	}
 }
 

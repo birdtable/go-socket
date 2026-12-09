@@ -75,7 +75,7 @@ jobs:
             # moved under .changes/ still counts as code.
             files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
             if [ -n "$files" ] &&
-              ! printf '%s\n' "$files" | grep -qvE '^(CHANGELOG\.md|\.changes/.+)$'; then
+              ! grep -qvE '^(CHANGELOG\.md|\.changes/.+)$' <<<"$files"; then
               code=false
             fi
           fi
