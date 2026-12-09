@@ -4,29 +4,32 @@
 # nothing again; a tag push runs nothing, as the release tier proves the tagged tree; the
 # pre-push hook runs the leak tier alone.
 #
-# macOS runs the tests alone, one job: birdtable's org shares a few macOS runners at once, and
-# only the tests need a Mac. The checks job runs fmt, the Taskfile lint, tidy, the build and
-# vet, lint, api, vuln, licenses, size and secrets on ubuntu-latest, and each check that reads
-# one system's build reads darwin, windows and linux in turn by GOOS, so no system's files go
-# unread.
+# The ci job is birdtable/ci's shared go-lib workflow, pinned by its commit on main: go test, with
+# the race detector where Go has one, on each system, after .github/ci/prepare.sh, with each
+# package's tests counted, and .github/ci/cleanup.sh after it on every path. go-lib.yml's own rules
+# hold what it runs: its token reads contents alone, it takes no secret, keeps no credential in a
+# checkout, reads the cache and never writes it, and runs one macOS job. On Windows prepare.sh
+# makes a local account of its own, with a password made in the job and masked, for peer's tests
+# of a second account, and cleanup.sh deletes it.
+#
+# The checks job runs fmt, the Taskfile lint, tidy, the build and vet, lint, api, vuln, licenses,
+# size and secrets on ubuntu-latest, and each check that reads one system's build reads darwin,
+# windows and linux in turn by GOOS, so no system's files go unread. The gragas job lints the
+# module with gragas's golangci-lint preset on linux, darwin and windows, and runs gragas check
+# against the rulebook .gragas/pin.yaml pins.
 #
 # A newer run of one ref cancels the one still going, and so frees its macOS runner. It holds no
 # secret, and its token reads the repository's contents alone. Every module is fetched through
 # the public Go module proxy alone, as a program that imports go-socket fetches them; govulncheck
-# reads the Go vulnerability database as well. Each job sets Go up through birdtable/.github's
-# setup-go-lib, at a pinned commit: every run reads the module and build cache it keeps, and only
-# a dispatch of this workflow on main, at main's own commit, saves it, in the step that ends each
-# job, so no pull request's run can put anything in what main's runs read. go-socket
-# is one module, at the root; the modules under tools/ pin the developer tools and no program
-# imports them. On Windows the job makes a local account of its own, with a password made in the
-# job and masked, for peer's tests of a second account, and deletes it after go test on every
-# path.
+# reads the Go vulnerability database as well. checks and gragas set Go up through
+# birdtable/.github's setup-go-lib, at a pinned commit: every run reads the module and build cache
+# it keeps, and only a dispatch of this workflow on main, at main's own commit, saves it, in the
+# step that ends each job, so no pull request's run can put anything in what main's runs read.
+# go-socket is one module, at the root; the modules under tools/ pin the developer tools and no
+# program imports them.
 #
-# The gragas job lints the module with gragas's golangci-lint preset on linux, darwin and
-# windows, and runs gragas check against the rulebook .gragas/pin.yaml pins.
-#
-# Each job holds 180 minutes, a cap on a runner a hang holds, and each step that runs a test or
-# a tool holds the job's old limit, 30 minutes, where only its own running time counts.
+# Each job of this file holds 180 minutes, a cap on a runner a hang holds, and each step that runs
+# a tool holds 30 minutes, where only its own running time counts.
 name: test
 
 on:
@@ -91,294 +94,23 @@ jobs:
           echo "changed files: ${files:-(not a pull request)}; code=$code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
-  test:
+  # go test on each system, and nothing else: the one job that needs the system it tests, every
+  # system on every run. select off tests every package; race legs runs each system's one test
+  # job under -race, but on windows/arm64, where Go has no race detector. api and gragas are off:
+  # the checks job's api member holds the API, and the gragas job is red on a finding.
+  ci:
     needs: scope
     if: ${{ needs.scope.outputs.code == 'true' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Linux and Windows on amd64 (ubuntu-latest, windows-latest) and arm64 (ubuntu-24.04-arm,
-        # windows-11-arm), and macOS on arm64, for every run. A macOS job the hosted pool never
-        # gives a runner ends cancelled with no step run; it wants a rerun, not a debug.
-        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 180
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # Every commit and tag: internal/contract's test finds the last tag with git describe,
-          # and a one-commit clone holds none, so it would compare against nothing.
-          fetch-depth: 0
-      # Go from go.mod, and the module and build cache, which main's dispatch alone saves (the
-      # save step that ends this job); every other run reads it.
-      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
-      # Fetches every module go.mod names, for every system: one test builds for each with no
-      # proxy.
-      - name: go mod download
-        timeout-minutes: 30
-        run: go mod download
-      # On Windows, the second local account that peer's tests of one run as
-      # (peer/secondaccount_windows_test.go), made for this job alone and deleted after go test
-      # on every path. Its name and its password are new each run, from .NET's cryptographic
-      # random source; the password is masked before its first use, reaches go test through
-      # GITHUB_ENV alone, and is never printed. A job whose account was never made is red: the
-      # tests fail.
-      - name: make the second account
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-          $b = [byte[]]::new(6); $rng.GetBytes($b)
-          $name = 'gs' + [System.Convert]::ToHexString($b).ToLowerInvariant()
-          "TESTENV_OTHER_ACCOUNT=$name" >> $env:GITHUB_ENV
-          $p = [byte[]]::new(9); $rng.GetBytes($p)
-          $pw = [System.Convert]::ToBase64String($p) -replace '[+/]', 'x'
-          $pw = $pw.Substring(0, 11) + 'aZ7'
-          "::add-mask::$pw"
-          net user $name $pw /add /expires:never > $null
-          if ($LASTEXITCODE -ne 0) {
-            "net user did not add the second account $name, exit $LASTEXITCODE"; exit 1
-          }
-          "TESTENV_OTHER_ACCOUNT_PASSWORD=$pw" >> $env:GITHUB_ENV
-          "made the second account $name"
-      - name: go test
-        timeout-minutes: 30
-        # The race detector needs cgo, and so a C compiler. Linux and macOS always race; Windows
-        # races on amd64 when go finds one, and runs without -race otherwise, which the counts
-        # step says: Go has no race detector for windows/arm64.
-        run: |
-          race=-race; why=
-          arch="$(go env GOARCH)"
-          if [ "$RUNNER_OS" = Windows ] && [ "$arch" != amd64 ]; then
-            race=; why="go has no race detector for windows/$arch"
-          elif [ "$RUNNER_OS" = Windows ] && [ "$(go env CGO_ENABLED)" != 1 ]; then
-            race=; why="go finds no C compiler for cgo here"
-          fi
-          echo "${why:-with -race}" > "$RUNNER_TEMP/race"
-          # Untimed, the cold build first: each package's test binary, built as the run below
-          # builds it and run by nobody, so the time below is the tests', as a tier on a warm
-          # machine spends it. Then what the Taskfile's warm builds for the tests that build in
-          # their turn: hatch, go-task and gitleaks through go tool -n, which caches each build
-          # (gitleaks for the secrets task, which TestSecretsFailsWhereTheTreeHasNoHistoryOfItsOwn
-          # runs in four subtests at once, each building it cold beside the others); taskBin's
-          # go install of go-task, whose link Go caches apart; and the module for linux and for
-          # each port SYSTEMS leaves out, through the gate's ports step, the builds
-          # TestLintReadsEverySystemTheModuleBuildsFor makes. Without them the run below holds
-          # their cold builds, and every test beside one waits on its cores.
-          # A build that fails here fails go test below, which names it.
-          systems=$(awk '/^  SYSTEMS: / { sub(/^  SYSTEMS: /, ""); print; exit }' Taskfile.yml)
-          warm="an untimed build"
-          if ! {
-            go test $race -c -o "$RUNNER_TEMP/warm/" ./... &&
-              go tool -modfile=tools/hatch.mod -n hatch &&
-              go tool -modfile=tools/task.mod -n task &&
-              go tool -modfile=tools/gitleaks.mod -n gitleaks &&
-              GOBIN="$RUNNER_TEMP/warm-bin" go install -modfile=tools/task.mod \
-                github.com/go-task/task/v3/cmd/task &&
-              CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go list -export -deps ./... > /dev/null &&
-              go run ./internal/cmd/gate ports $systems
-          } > "$RUNNER_TEMP/warm.log" 2>&1; then
-            echo "the untimed build failed; go test below names why"
-            warm="a failed untimed build, so its time holds a cold build"
-          fi
-          echo "$warm" > "$RUNNER_TEMP/warm.said"
-          # The tests the test tier leaves to release, as the Taskfile's test task skips them:
-          # release-tier.yml runs them on every system a tag claims, and this run is the tier's,
-          # held to its line. TestCISkipsWhatTheTestTierLeavesToRelease holds the two to one,
-          # the pieces below read in order as one pattern, each line under 100 characters.
-          skip='^(TestTheVersionCheckRefusesAnythingButOneTag|TestWarmBuildsAndRunsNothing'
-          skip+='|TestAReleaseMemberIsJudgedByHatchTests)$'
-          # On macOS alone, the tests below are left to release too: the root package's that
-          # start a tier, hook or tool, and listen's two race guards, their rounds whole. Each
-          # takes more of darwin's 15 s line than it has; release-tier.yml's macos-latest job
-          # runs them before every tag, and Linux and Windows run them on every pull request.
-          # TestDarwinsRunLeavesItsListToRelease holds the pieces, read in order, to darwinOnly.
-          if [ "$RUNNER_OS" = macOS ]; then
-            darwin='^(TestEachTierEndsInItsBudget'
-            darwin+='|TestTheSecondAccountTestsAreLeftOutOffCIAlone'
-            darwin+='|TestTheRaceTestsRaceWhereGoHasARaceDetector'
-            darwin+='|TestAMemberKilledBeforeItsStampRunsAgain'
-            darwin+='|TestATestMemberIsJudgedByHatchTests'
-            darwin+='|TestSecretsFailsWhereTheTreeHasNoHistoryOfItsOwn'
-            darwin+='|TestTheBudgetHoldsEachTier'
-            darwin+='|TestListenNeverTakesAnotherProgramsSocketForItsOwn'
-            darwin+='|TestARunBeforesSocketAndAProgramThatUnlinksFirstNeverBothListen)$'
-            skip="$skip|$darwin"
-          fi
-          rc=0
-          start=$SECONDS
-          go test -json $race -shuffle=on -count=1 ./... -skip "$skip" > "$RUNNER_TEMP/test.json" \
-            || rc=$?
-          echo "$((SECONDS - start))" > "$RUNNER_TEMP/test.seconds"
-          echo "$rc" > "$RUNNER_TEMP/test.code"
-          exit "$rc"
-      # Deletes the second account on every path, a failed or cancelled run's too, and blanks its
-      # password for the steps after this.
-      - name: delete the second account
-        if: always() && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          "TESTENV_OTHER_ACCOUNT_PASSWORD=" >> $env:GITHUB_ENV
-          $name = $env:TESTENV_OTHER_ACCOUNT
-          if (-not $name) { "no second account was named"; exit 0 }
-          net user $name > $null 2>&1
-          if ($LASTEXITCODE -ne 0) { "no second account $name was added"; exit 0 }
-          net user $name /delete > $null
-          if ($LASTEXITCODE -ne 0) {
-            "net user did not delete the second account $name, exit $LASTEXITCODE"; exit 1
-          }
-          "deleted the second account $name"
-      # Counts the passed, failed and skipped tests and subtests, writes them to the job summary
-      # and the log with go test's time, each package's against the line and the ten slowest
-      # tests', and fails if go test failed, any test failed or was skipped, none passed, or any
-      # package took longer than the line.
-      # A red run is named by internal/cmd/testred, as the tiers name theirs: each failed test,
-      # test that never ended (the one go test's -timeout stopped, whose panic names no test as
-      # failed), failed package and failed build, with its output.
-      - name: test counts
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: |
-          j="$RUNNER_TEMP/test.json"
-          if [ ! -s "$j" ]; then echo "go test wrote no results"; exit 1; fi
-          count() {
-            jq -s --arg a "$1" '[.[] | select(.Test != null and .Action == $a)] | length' "$j" |
-              tr -d '\r'
-          }
-          passed=$(count pass); failed=$(count fail); skipped=$(count skip)
-          race=$(cat "$RUNNER_TEMP/race")
-          if [ "$race" != "with -race" ]; then race="without -race: $race"; fi
-          line="$RUNNER_OS $(go env GOARCH | tr -d '\r'): $passed passed, $failed failed,"
-          line="$line $skipped skipped, $race, -shuffle=on -count=1"
-          echo "$line"
-          echo "$line" >> "$GITHUB_STEP_SUMMARY"
-          # The time go test took, each package's against the line, and the ten slowest tests,
-          # a subtest as its own, so what spends a run's time is read from the run itself: a
-          # test's own time leaves out its parallel subtests', which run once it returns. The line
-          # is 75% of the tier budget: 45 s of 60 s on Linux and Windows, and darwin's 15 s budget
-          # as it stands. A package over the line fails the run, below.
-          cap=45; capped="75% of the 60 s budget"
-          if [ "$RUNNER_OS" = macOS ]; then cap=15; capped="darwin's budget as it stands"; fi
-          # Seconds to two places, and each package over or under the line.
-          two() { tr -d '\r' | awk -F'\t' -v OFS='\t' '{ $1 = sprintf("%.2f", $1); print }'; }
-          {
-            echo
-            took=$(cat "$RUNNER_TEMP/test.seconds" 2>/dev/null || echo unread)
-            warm=$(cat "$RUNNER_TEMP/warm.said" 2>/dev/null || echo "a build it did not report")
-            echo "go test took $took s, after $warm. The line is $cap s, $capped." |
-              tee "$RUNNER_TEMP/took.said"
-            echo "The packages, slowest first, in seconds, against the line:"
-            echo '```'
-            jq -s -r '[.[] | select(.Test == null and (.Action == "pass" or .Action == "fail")
-                and .Elapsed != null)] | sort_by(-.Elapsed) | .[]
-                | "\(.Elapsed)\t\(.Action)\t\(.Package)"' "$j" | two |
-              awk -F'\t' -v OFS='\t' -v cap="$cap" \
-                '{ print $1, ($1 > cap ? "over" : "under"), $2, $3 }' |
-              tee "$RUNNER_TEMP/packages.tsv"
-            echo '```'
-            echo "The ten slowest tests, a subtest as its own, in seconds:"
-            echo '```'
-            jq -s -r '[.[] | select(.Test != null and (.Action == "pass" or .Action == "fail"))]
-                | sort_by(-.Elapsed) | .[:10][]
-                | "\(.Elapsed)\t\(.Package)\t\(.Test)"' "$j" | two |
-              tee "$RUNNER_TEMP/slowest.tsv"
-            echo '```'
-            # Where each package over the line spent it, from its own events' times, in seconds
-            # after its first: its first test's start, its last test's end, its own end, and its
-            # top-level tests' time summed. An end long after the last test's is time the
-            # package spent with no test running, which no test's own time shows.
-            echo "Each package over the line, in seconds after its start:"
-            echo '```'
-            jq -s -r --argjson cap "$cap" '
-              def at: .Time | capture("T(?<h>[0-9]+):(?<m>[0-9]+):(?<s>[0-9.]+)")
-                | (.h | tonumber) * 3600 + (.m | tonumber) * 60 + (.s | tonumber);
-              def two: . * 100 | round / 100;
-              def ended: .Action == "pass" or .Action == "fail" or .Action == "skip";
-              [.[] | select(.Time != null and .Package != null)] | group_by(.Package)[]
-              | . as $p | ([$p[] | select(.Test == null and ended)][0]) as $end
-              | select($end != null and ($end.Elapsed // 0) > $cap)
-              | ([$p[] | at] | min) as $t0
-              | ([$p[] | select(.Test != null and .Action == "run") | at] | min) as $run
-              | ([$p[] | select(.Test != null and ended) | at] | max) as $last
-              | ([$p[] | select(.Test != null and (.Test | contains("/") | not) and ended)
-                  | .Elapsed // 0] | add) as $sum
-              | "\($end.Package)\tfirst test \(($run - $t0) | two)"
-                + "\tlast test end \(($last - $t0) | two)\tend \((($end | at) - $t0) | two)"
-                + "\ttop-level tests summed \($sum | two)"' "$j" | tr -d '\r' |
-              tee "$RUNNER_TEMP/spent.tsv"
-            echo '```'
-            # Every test over 1 s in a package over the line, a subtest as its own, slowest
-            # first: the ten slowest may all be another package's, and a cut wants every test
-            # that spends the time.
-            echo "Every test over 1 s in a package over the line, in seconds:"
-            echo '```'
-            jq -s -r --argjson cap "$cap" '
-              [.[] | select(.Test == null and (.Action == "pass" or .Action == "fail")
-                and (.Elapsed // 0) > $cap) | .Package] as $over
-              | [.[] | select(.Test != null and (.Action == "pass" or .Action == "fail")
-                  and (.Elapsed // 0) > 1 and (.Package as $p | $over | index($p)))]
-              | sort_by(-.Elapsed) | .[]
-              | "\(.Elapsed)\t\(.Package)\t\(.Test)"' "$j" | two |
-              tee "$RUNNER_TEMP/over1.tsv"
-            echo '```'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          # The same lists as notices, so the check run's annotations hold them and they read
-          # with no log: one a list, since a step keeps ten notices and the packages may be
-          # more, and the third and fourth only where a package is over the line. Each line is
-          # joined by an encoded newline, and % encoded first.
-          enc() {
-            tr -d '\r' | awk '{ gsub(/%/, "%25"); gsub(/\t/, " ");
-              printf "%s%s", (NR > 1 ? "%0A" : ""), $0 }'
-          }
-          echo "::notice title=go test against the line::$(cat "$RUNNER_TEMP/took.said" \
-            "$RUNNER_TEMP/packages.tsv" 2>/dev/null | enc)"
-          echo "::notice title=the ten slowest tests::$(cat "$RUNNER_TEMP/slowest.tsv" \
-            2>/dev/null | enc)"
-          if [ -s "$RUNNER_TEMP/spent.tsv" ]; then
-            echo "::notice title=where each package over the line spent it::$(enc \
-              < "$RUNNER_TEMP/spent.tsv")"
-          fi
-          if [ -s "$RUNNER_TEMP/over1.tsv" ]; then
-            echo "::notice title=every test over 1 s in a package over the line::$(enc \
-              < "$RUNNER_TEMP/over1.tsv")"
-          fi
-          jq -j 'select(.Action == "build-output") | .Output' "$j"
-          red=0
-          code=$(cat "$RUNNER_TEMP/test.code" 2>/dev/null || echo unread)
-          if [ "$code" != 0 ] || [ "$failed" != 0 ] || [ "$passed" = 0 ]; then
-            echo "go test exited $code"
-            CGO_ENABLED=0 go run ./internal/cmd/testred "$j" ||
-              echo "internal/cmd/testred could not read $j"
-            # go test's -timeout panic, with every goroutine's stack: test2json files it under
-            # whichever test wrote last, which may be one that passed, so testred may not show
-            # it.
-            jq -j 'select(.Action == "output") | .Output' "$j" | tr -d '\r' |
-              sed -n '/^panic: test timed out/,$p' | head -n 600
-            red=1
-          fi
-          if [ "$skipped" != 0 ]; then
-            echo "skipped, which this workflow allows none of:"
-            jq -r 'select(.Test != null and .Action == "skip") | .Package + " " + .Test' "$j"
-            red=1
-          fi
-          # A package over the line fails the run, whatever its tests said: the line is the tier's
-          # time on a warm machine, and a run that read no package's time is read as over it.
-          if [ ! -s "$RUNNER_TEMP/packages.tsv" ]; then
-            echo "no package's time was read, so none is known to be under the line"
-            red=1
-          elif awk -F'\t' '$2 == "over" { n++ } END { exit (n == 0) }' "$RUNNER_TEMP/packages.tsv"
-          then
-            echo "over the line of $cap s, $capped, which fails the run:"
-            awk -F'\t' '$2 == "over" { print $1 " s " $4 }' "$RUNNER_TEMP/packages.tsv"
-            red=1
-          fi
-          exit "$red"
-      # Saves the cache only on main's dispatch at its own commit; any other run reads it alone.
-      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
+    uses: birdtable/ci/.github/workflows/go-lib.yml@9176098b95dcb3402cf1a70c9c262b9e1e43dc42 # main
+    with:
+      select: 'off'
+      os-pr: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]'
+      race: legs
+      prepare: .github/ci/prepare.sh
+      cleanup: .github/ci/cleanup.sh
+      api: false
+      gragas: 'off'
+      draft: full
 
   # Every check but the tests, on Linux alone. Each after tidy is a tier's own member, run through
   # the pinned go-task as the tiers run it, so CI and the local tiers hold the same checks, and
@@ -531,27 +263,18 @@ jobs:
       # Saves the cache only on main's dispatch at its own commit; any other run reads it alone.
       - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
 
-  # The one check of this workflow that main's rules require, beside public-text. Red unless every
-  # job is green, or unless the pull request changes only the changelog or images and scope skipped
-  # the rest.
+  # The one check of this workflow that main's rules require, beside public-text: it runs whatever
+  # happened to the others and is red unless every one of them is green, or unless the pull request
+  # changes only the changelog or images and scope skipped the rest. A new job of this workflow
+  # joins needs.
   verdict:
     if: ${{ always() }}
-    needs: [scope, test, checks, gragas]
+    needs: [scope, ci, checks, gragas]
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - name: every job of the run is green
-        timeout-minutes: 5
-        shell: bash
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-          SCOPE: ${{ needs.scope.result }}
-          CODE: ${{ needs.scope.outputs.code }}
-        run: |
-          if [ "$CODE" = false ] && [ "$SCOPE" = success ]; then
-            echo "only the changelog or images changed: no other job ran"; exit 0
-          fi
-          echo "results: $RESULTS"
-          for r in $RESULTS; do
-            [ "$r" = success ] || exit 1
-          done
+      - uses: birdtable/ci/actions/verdict@9176098b95dcb3402cf1a70c9c262b9e1e43dc42 # main
+        with:
+          needs: ${{ toJSON(needs) }}
+          may-skip: >-
+            ${{ needs.scope.outputs.code == 'false' && '["ci","checks","gragas"]' || '[]' }}

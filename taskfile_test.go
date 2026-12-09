@@ -688,33 +688,9 @@ func TestWarmBuildsAndRunsNothing(t *testing.T) {
 }
 
 // testTierSkip is the -skip of test's own tier: the tests it leaves to release, each by its
-// function's own name. test.yml's go test skips the same, as
-// TestCISkipsWhatTheTestTierLeavesToRelease holds.
+// function's own name. CI's go test, go-lib.yml's, skips none of them.
 func testTierSkip() string {
 	return "^(" + funcName(TestTheVersionCheckRefusesAnythingButOneTag) + "|" + funcName(TestWarmBuildsAndRunsNothing) + "|" + funcName(TestAReleaseMemberIsJudgedByHatchTests) + ")$"
-}
-
-// darwinOnly is what a pull request's run on macOS leaves to release beyond the test tier's own
-// skip: root, the tests of this package that start a tier, hook or tool, and listen, listen's two
-// race guards, their rounds whole. Each takes more of darwin's 15 s line than it has on a hosted
-// macOS runner; release-tier.yml's macos-latest job runs them before every tag, and Linux and
-// Windows run them on every pull request. listen's names are its functions', which
-// TestDarwinsRunLeavesItsListToRelease finds in listen's files.
-func darwinOnly() (root, listen []string) {
-	root = []string{
-		funcName(TestEachTierEndsInItsBudget),
-		funcName(TestTheSecondAccountTestsAreLeftOutOffCIAlone),
-		funcName(TestTheRaceTestsRaceWhereGoHasARaceDetector),
-		funcName(TestAMemberKilledBeforeItsStampRunsAgain),
-		funcName(TestATestMemberIsJudgedByHatchTests),
-		funcName(TestSecretsFailsWhereTheTreeHasNoHistoryOfItsOwn),
-		funcName(TestTheBudgetHoldsEachTier),
-	}
-	listen = []string{
-		"TestListenNeverTakesAnotherProgramsSocketForItsOwn",
-		"TestARunBeforesSocketAndAProgramThatUnlinksFirstNeverBothListen",
-	}
-	return root, listen
 }
 
 // funcName is the name of f, a test function of this package, read from the function itself, so a
@@ -1415,10 +1391,11 @@ func TestTheAPIGateRunsInCIAndRelease(t *testing.T) {
 	}
 }
 
-// TestCIRunsOnAllThreeSystemsForAPullRequest holds .github/workflows/test.yml to one os matrix of
-// Linux, Windows and macOS with no switch on the event: a pull request lands on a green run of all
-// three, and the pre-push hook runs no test of its own. workflows_test.go holds the matrix's
-// runners, by the README's Platforms. Two lines of the scope job alone read the event, once each:
+// TestCIRunsOnAllThreeSystemsForAPullRequest holds .github/workflows/test.yml to go-lib.yml's
+// systems, Linux and Windows in ci's os-pr and macOS by go-lib's macos default, which ci leaves
+// alone, with no switch on the event: a pull request lands on a green run of all three, and the
+// pre-push hook runs no test of its own. workflows_test.go holds the runners, by the README's
+// Platforms. Two lines of the scope job alone read the event, once each:
 // the checkout's if, which checks out only a pull request, and the EVENT its diff step reads, so a
 // pull request that changes only the changelog runs no other job, and a dispatch, which has no
 // pull request's diff, runs every job. Any other line that names the event, in scope or in any
@@ -1436,10 +1413,14 @@ func TestCIRunsOnAllThreeSystemsForAPullRequest(t *testing.T) {
 	if !strings.Contains(file, "\n  pull_request:\n") {
 		t.Errorf("test.yml does not run on pull_request")
 	}
-	for _, runner := range []string{"ubuntu-latest", "windows-latest", "macos-latest"} {
-		if !regexp.MustCompile(`(?m)^        os: \[[^\]]*\b` + regexp.QuoteMeta(runner) + `\b`).MatchString(file) {
-			t.Errorf("test.yml's os matrix does not hold %s", runner)
+	ci := ciJobs(t)["ci"]
+	for _, runner := range []string{"ubuntu-latest", "windows-latest"} {
+		if !regexp.MustCompile(`(?m)^      os-pr: '\[[^\]]*"` + regexp.QuoteMeta(runner) + `"`).MatchString(ci) {
+			t.Errorf("test.yml's ci job's os-pr does not hold %s", runner)
 		}
+	}
+	if strings.Contains(ci, "\n      macos:") {
+		t.Error("test.yml's ci job sets go-lib's macos, whose default, always, tests on macOS in every run")
 	}
 	head, _, _ := strings.Cut(withoutComments(file), "\njobs:\n")
 	texts := map[string]string{"its head": head}
@@ -1496,53 +1477,26 @@ func ciJobs(t *testing.T) map[string]string {
 	return jobs
 }
 
-// TestCIRunsTheTestsAloneInOneMacOSJob holds test.yml to one job that names macOS, whose steps are
-// the checkout, Go through setup-go-lib, the module download, go test with -race and its counts,
-// and setup-go-lib's save of the cache, and nothing else but the two steps of Windows's second
-// account, each on Windows alone:
-// birdtable's org has a few macOS runners at once, shared by every repository, and only the
-// tests need a Mac. The checks job reads darwin's build by GOOS on Linux.
+// TestCIRunsTheTestsAloneInOneMacOSJob holds test.yml to no job of its own that names macOS: the
+// run's one macOS job is go-lib.yml's, by its macos setting's default, always, which ci leaves
+// alone, and it runs the tests alone, after prepare.sh, with their counts. birdtable's org has a
+// few macOS runners at once, shared by every repository, and only the tests need a Mac. The
+// checks job reads darwin's build by GOOS on Linux. TestTheTestWorkflowCallsGoLibAtOneCommitOfMain
+// holds the race setting the macOS job runs under.
 //
 // What it costs when this fails: a run holds a second macOS runner, or keeps its one on a check
 // Linux runs as well, and the org's other pull requests queue behind it.
 func TestCIRunsTheTestsAloneInOneMacOSJob(t *testing.T) {
 	t.Parallel()
 	jobs := ciJobs(t)
-	var mac []string
 	for name, job := range jobs {
 		if strings.Contains(job, "macos") {
-			mac = append(mac, name)
+			t.Errorf("test.yml's job %s names macOS, beside go-lib.yml's one macOS job:\n%s", name, job)
 		}
 	}
-	if len(mac) != 1 {
-		t.Fatalf("test.yml's jobs that name macOS are %q, and want one", mac)
-	}
-	_, steps, ok := strings.Cut(jobs[mac[0]], "\n    steps:\n")
-	if !ok {
-		t.Fatalf("test.yml's job %s has no steps", mac[0])
-	}
-	allowed := []string{
-		"      - uses: actions/checkout@",
-		"      - uses: birdtable/.github/.github/actions/setup-go-lib@",
-		"      - uses: birdtable/.github/.github/actions/setup-go-lib/save@",
-		"      - name: go mod download\n",
-		"      - name: go test\n",
-		"      - name: test counts\n",
-		"      - name: make the second account\n        if: runner.os == 'Windows'\n",
-		"      - name: delete the second account\n        if: always() && runner.os == 'Windows'\n",
-	}
-	race := false
-	for step := range strings.SplitSeq(steps, "\n      - ") {
-		step = "      - " + strings.TrimPrefix(step, "      - ")
-		if !slices.ContainsFunc(allowed, func(a string) bool { return strings.HasPrefix(step, a) }) {
-			t.Errorf("test.yml's macOS job %s runs a step that is not the tests':\n%s", mac[0], step)
-		}
-		if strings.HasPrefix(step, "      - name: go test\n") {
-			race = strings.Contains(step, "go test -json $race ") && strings.Contains(step, "race=-race; why=\n")
-		}
-	}
-	if !race {
-		t.Errorf("test.yml's macOS job %s does not run go test with -race:\n%s", mac[0], steps)
+	if ci := jobs["ci"]; !strings.Contains(ci, "\n    uses: birdtable/ci/.github/workflows/go-lib.yml@") ||
+		strings.Contains(ci, "\n      macos:") {
+		t.Errorf("test.yml's ci job is not go-lib.yml's call at its macos default:\n%s", ci)
 	}
 }
 
