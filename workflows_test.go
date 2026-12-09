@@ -26,7 +26,8 @@ var blockScalar = regexp.MustCompile(`^( *)(- )?[^ #:][^:]*: [|>][1-9+-]{0,2}$`)
 // withoutComments is a workflow's text with its comments cut: a line whose first word starts with
 // #, and the rest of a line from a # that follows a space. A # inside a word is code, and a block
 // scalar's lines, each one indented past its key or blank, are read whole: YAML has no comment
-// inside one.
+// inside one. Only a block line whose first word starts with # goes, since the shell never runs
+// it, and a row that wants a line must not find it commented out.
 func withoutComments(raw string) string {
 	var b strings.Builder
 	key := -1 // the column of the key whose block scalar the lines are in, or -1
@@ -34,7 +35,9 @@ func withoutComments(raw string) string {
 		line = strings.TrimRight(line, "\n")
 		if key >= 0 {
 			if strings.TrimSpace(line) == "" || len(line)-len(strings.TrimLeft(line, " ")) > key {
-				b.WriteString(line + "\n")
+				if !strings.HasPrefix(strings.TrimSpace(line), "#") {
+					b.WriteString(line + "\n")
+				}
 				continue
 			}
 			key = -1
@@ -52,17 +55,26 @@ func withoutComments(raw string) string {
 	return b.String()
 }
 
+// hasLine reports whether text holds want as a whole line, after its indent. A row that wants a line
+// of a run block asks it this, not strings.Contains, so want inside a longer line never stands in
+// for it.
+func hasLine(text, want string) bool {
+	return regexp.MustCompile(`(?m)^ *` + regexp.QuoteMeta(want) + `$`).MatchString(text)
+}
+
 // TestWorkflowTextCutsACommentOutsideABlockAlone holds workflowText to YAML's comment: a # that
 // starts the line, after its indent, or follows a space, outside a block scalar (run: | and the
 // like). A # inside a word stays code, and a block scalar's lines are read whole, since YAML has no
-// comment inside one: what bash reads there as a comment, or as a quoted #, is the script's text.
-// ciJobs reads test.yml's jobs by the same reader.
+// comment inside one: a quoted # there is the script's text. A block line whose first word starts
+// with # goes, since the shell never runs it. ciJobs reads test.yml's jobs by the same reader.
 //
 // What it costs when this fails: the reader cuts a line at a # inside a word, as in
 // "$GITHUB_OUTPUT"#$(...), or at a quoted ' #' in a run block, as in echo "a #"; echo ... >>
 // "$GITHUB_OUTPUT", and a row that reads its text for what must be absent never sees what follows
 // it, though Actions and bash run it: a step that writes code=false behind the held echo, and the
-// tests pass a script that skips every pull request's jobs.
+// tests pass a script that skips every pull request's jobs. Or the reader keeps a commented-out
+// line, and a row that wants it passes on a step that never runs it: a second Windows account
+// never deleted.
 func TestWorkflowTextCutsACommentOutsideABlockAlone(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
@@ -73,13 +85,18 @@ func TestWorkflowTextCutsACommentOutsideABlockAlone(t *testing.T) {
 		"          echo $#\n": "          echo $#\n",
 		"        run: |\n" +
 			`          echo "a #"; echo code=false >> "$GITHUB_OUTPUT"` + "\n" +
-			"          # a shell comment, which YAML keeps\n" +
+			"          # a shell comment, which the shell never runs\n" +
 			"        env: # a comment\n" +
 			"          A: b # a comment\n": "        run: |\n" +
 			`          echo "a #"; echo code=false >> "$GITHUB_OUTPUT"` + "\n" +
-			"          # a shell comment, which YAML keeps\n" +
 			"        env:\n" +
 			"          A: b\n",
+		"        run: |\n" +
+			"          if ($LASTEXITCODE -ne 0) {\n" +
+			"            # net user $name /delete > $null\n" +
+			"          }\n": "        run: |\n" +
+			"          if ($LASTEXITCODE -ne 0) {\n" +
+			"          }\n",
 		"      - run: |- # a comment\n" +
 			`          echo "b #$(cat input)"` + "\n" +
 			"\n" +
@@ -289,8 +306,10 @@ func TestEveryWindowsJobMakesTheSecondAccountAndDeletesIt(t *testing.T) {
 				if !strings.Contains(s, "\n        if: runner.os == 'Windows'\n        shell: pwsh\n") {
 					t.Errorf("%s: its step that makes the second account is not on Windows alone, in pwsh", name)
 				}
-				if !strings.Contains(s, "[System.Security.Cryptography.RandomNumberGenerator]::Create()") {
-					t.Errorf("%s: its step that makes the second account takes no cryptographic random source", name)
+				if !hasLine(s, "$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()") ||
+					!hasLine(s, "$p = [byte[]]::new(9); $rng.GetBytes($p)") {
+					t.Errorf("%s: its step that makes the second account takes no cryptographic random source "+
+						"for the password's bytes", name)
 				}
 				var named []string
 				for line := range strings.Lines(s) {
@@ -303,9 +322,13 @@ func TestEveryWindowsJobMakesTheSecondAccountAndDeletesIt(t *testing.T) {
 				}
 			case strings.HasPrefix(s, "name: delete the second account\n"):
 				deleted = i
-				for _, want := range []string{"\n        if: always() && runner.os == 'Windows'\n        shell: pwsh\n", "\"TESTENV_OTHER_ACCOUNT_PASSWORD=\" >> $env:GITHUB_ENV\n", "net user $name /delete > $null\n"} {
-					if !strings.Contains(s, want) {
-						t.Errorf("%s: its step that deletes the second account does not hold %q", name, want)
+				if !strings.Contains(s, "\n        if: always() && runner.os == 'Windows'\n        shell: pwsh\n") {
+					t.Errorf("%s: its step that deletes the second account is not on Windows alone, in pwsh, "+
+						"whatever the tests did", name)
+				}
+				for _, want := range []string{`"TESTENV_OTHER_ACCOUNT_PASSWORD=" >> $env:GITHUB_ENV`, "net user $name /delete > $null"} {
+					if !hasLine(s, want) {
+						t.Errorf("%s: its step that deletes the second account does not hold the line %q", name, want)
 					}
 				}
 			case strings.Contains(s, run):
