@@ -1,7 +1,8 @@
 # Runs the tests on GitHub's hosted runners, on Linux and Windows on amd64 and arm64 and on macOS,
-# and every other check on Linux, for every pull request, every v tag and by hand: a pull request
-# lands on a green run of a head up to date with main, so main's tree is that head's and a landing
-# runs nothing again; the pre-push hook runs the leak tier alone.
+# and every other check on Linux, for every pull request and by hand: a pull request lands on a
+# green run of a head up to date with main, so main's tree is that head's and a landing runs
+# nothing again; a tag push runs nothing, as the release tier proves the tagged tree; the
+# pre-push hook runs the leak tier alone.
 #
 # macOS runs the tests alone, one job: birdtable's org shares a few macOS runners at once, and
 # only the tests need a Mac. The checks job runs fmt, the Taskfile lint, tidy, the build and

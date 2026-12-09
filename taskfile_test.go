@@ -1413,9 +1413,11 @@ func TestTheAPIGateRunsInCIAndRelease(t *testing.T) {
 // TestCIRunsOnAllThreeSystemsForAPullRequest holds .github/workflows/test.yml to one os matrix of
 // Linux, Windows and macOS with no switch on the event: a pull request lands on a green run of all
 // three, and the pre-push hook runs no test of its own. workflows_test.go holds the matrix's
-// runners, by the README's Platforms. The scope job alone reads the event: a pull request that
-// changes only the changelog runs no other job, and a dispatch, which has no pull request's diff,
-// runs every job.
+// runners, by the README's Platforms. Two lines of the scope job alone read the event, once each:
+// the checkout's if, which checks out only a pull request, and the EVENT its diff step reads, so a
+// pull request that changes only the changelog runs no other job, and a dispatch, which has no
+// pull request's diff, runs every job. Any other line that names the event, in scope or in any
+// other job, fails.
 //
 // What it costs when this fails: a pull request lands with no run on macOS, or on a run of the
 // push alone, where nothing but the leak tier ran before it.
@@ -1437,15 +1439,24 @@ func TestCIRunsOnAllThreeSystemsForAPullRequest(t *testing.T) {
 	head, _, _ := strings.Cut(file, "\njobs:\n")
 	texts := map[string]string{"its head": head}
 	for name, job := range ciJobs(t) {
-		if name != "scope" {
-			texts["its job "+name] = job
-		}
+		texts["its job "+name] = job
+	}
+	// The scope job's two lines that read the event, each admitted once.
+	admitted := map[string]int{
+		"if: ${{ github.event_name == 'pull_request' }}": 1,
+		"EVENT: ${{ github.event_name }}":                1,
 	}
 	for where, text := range texts {
 		for line := range strings.Lines(text) {
-			if code, _, _ := strings.Cut(line, "#"); strings.Contains(code, "github.event_name") {
-				t.Errorf("test.yml switches on the event in %s: %s", where, strings.TrimSpace(line))
+			code, _, _ := strings.Cut(line, "#")
+			if !strings.Contains(code, "github.event_name") {
+				continue
 			}
+			if code = strings.TrimSpace(code); where == "its job scope" && admitted[code] > 0 {
+				admitted[code]--
+				continue
+			}
+			t.Errorf("test.yml switches on the event in %s: %s", where, strings.TrimSpace(line))
 		}
 	}
 }
