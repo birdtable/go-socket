@@ -1545,7 +1545,9 @@ func TestCIRunsTheTestsAloneInOneMacOSJob(t *testing.T) {
 // TestCISkipsOnlyAPullRequestThatChangesTheChangelogAlone holds the scope job's diff step to its
 // exact script, the comments aside: only a pull request whose merge commit changes files, every
 // one of them CHANGELOG.md or under .changes/, sets code=false and so runs no job but scope and
-// verdict. A dispatch, a diff git can't read and an empty diff all run every job.
+// verdict. A dispatch, a diff git can't read and an empty diff all run every job. The diff runs
+// with --no-renames, so a rename names its old path too: git diff's default prints only the new
+// one, and a code file renamed under .changes/ would read as a changelog change.
 // TestCIRunsOnAllThreeSystemsForAPullRequest admits the EVENT line this script reads, and this
 // test holds what the script does with it.
 //
@@ -1558,7 +1560,7 @@ func TestCISkipsOnlyAPullRequestThatChangesTheChangelogAlone(t *testing.T) {
         run: |
           code=true
           if [ "$EVENT" = pull_request ]; then
-            files=$(git diff --name-only HEAD^1 HEAD) || files=
+            files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
             if [ -n "$files" ] &&
               ! printf '%s\n' "$files" | grep -qvE '^(CHANGELOG\.md|\.changes/.+)$'; then
               code=false
@@ -1568,6 +1570,10 @@ func TestCISkipsOnlyAPullRequestThatChangesTheChangelogAlone(t *testing.T) {
           echo "code=$code" >> "$GITHUB_OUTPUT"
 `
 	scope := ciJobs(t)["scope"]
+	if !strings.Contains(scope, "git diff --no-renames --name-only HEAD^1 HEAD") {
+		t.Errorf("test.yml's scope job diffs the pull request without --no-renames, and a code "+
+			"file renamed under .changes/ reads as a changelog change:\n%s", scope)
+	}
 	if n := strings.Count(scope, want); n != 1 {
 		t.Errorf("test.yml's scope job holds its diff step's script %d times, and wants it once, "+
 			"exactly:\n%s\nThe job:\n%s", n, want, scope)
