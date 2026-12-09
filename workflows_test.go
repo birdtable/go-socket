@@ -59,6 +59,15 @@ func hasLine(text, want string) bool {
 	return regexp.MustCompile(`(?m)^ *` + regexp.QuoteMeta(want) + `$`).MatchString(text)
 }
 
+// lineStart is the index in text of the first line that starts with want, after its indent, or -1:
+// hasLine's match for a line whose tail runs on, so a # in front fails it too.
+func lineStart(text, want string) int {
+	if m := regexp.MustCompile(`(?m)^ *` + regexp.QuoteMeta(want)).FindStringIndex(text); m != nil {
+		return m[0]
+	}
+	return -1
+}
+
 // TestWorkflowTextCutsACommentOutsideABlockAlone holds workflowText to YAML's comment: a # that
 // starts the line, after its indent, or follows a space, outside a block scalar (run: | and the
 // like). A # inside a word stays code, and a block scalar's lines are read whole, since YAML has no
@@ -383,8 +392,8 @@ func TestCISkipsWhatTheTestTierLeavesToRelease(t *testing.T) {
 		t.Errorf("test.yml's skip= and skip+= lines are %q, and want one skip= then any skip+=, which read in order as '%s', the test tier's", skips, testTierSkip())
 	}
 	const run = `go test -json $race -shuffle=on -count=1 ./... -skip "$skip" `
-	if n := strings.Count(text, "go test -json"); n != 1 || !strings.Contains(text, run) {
-		t.Errorf("test.yml has %d go test -json runs, and wants one, %q", n, run)
+	if n := strings.Count(text, "go test -json"); n != 1 || lineStart(text, run) < 0 {
+		t.Errorf("test.yml has %d go test -json runs, and wants one, %q, starting its line", n, run)
 	}
 }
 
@@ -417,7 +426,7 @@ func TestDarwinsRunLeavesItsListToRelease(t *testing.T) {
 	}
 	const open, join = "\n          if [ \"$RUNNER_OS\" = macOS ]; then\n", "\n            skip=\"$skip|$darwin\"\n          fi\n"
 	const run = `go test -json $race -shuffle=on -count=1 ./... -skip "$skip" `
-	o, j, r := strings.Index(text, open), strings.Index(text, join), strings.Index(text, run)
+	o, j, r := strings.Index(text, open), strings.Index(text, join), lineStart(text, run)
 	if strings.Count(text, open) != 1 || strings.Count(text, join) != 1 || o < 0 || j < 0 || r < 0 ||
 		o+len(open) != at[0][0] || at[len(at)-1][1] != j || j > r {
 		t.Errorf("test.yml: the darwin lines are not alone in one %q, ended by %q, before %q", strings.TrimSpace(open), strings.TrimSpace(join), run)
