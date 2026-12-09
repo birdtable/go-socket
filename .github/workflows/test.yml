@@ -47,9 +47,10 @@ env:
   GOPROXY: https://proxy.golang.org
 
 jobs:
-  # A pull request that changes only the changelog (CHANGELOG.md, .changes/) runs no other job,
-  # and verdict passes it: text can't break a build, and the release tier proves the tagged tree
-  # on every system. Anything else runs every job. The one switch on the event in this workflow:
+  # A pull request that changes only the changelog (CHANGELOG.md, .changes/) and images outside
+  # testdata/ (docs/mark/'s marks) runs no other job, and verdict passes it: no test reads either,
+  # and the release tier proves the tagged tree on every system. Anything else runs every job.
+  # The one switch on the event in this workflow:
   # a dispatch has no pull request's diff, so it runs every job.
   scope:
     runs-on: ubuntu-latest
@@ -74,8 +75,16 @@ jobs:
             # pull request changes. --no-renames names both sides of a rename, so a code file
             # moved under .changes/ still counts as code.
             files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
-            if [ -n "$files" ] &&
-              ! grep -qvE '^(CHANGELOG\.md|\.changes/.+)$' <<<"$files"; then
+            # Not code: the changelog, and an image by its extension, unless it is under
+            # testdata/, where a test may read it. Each grep reads a here-string, not a pipe. Only
+            # exit 1, no line matched, from both greps skips: a grep that fails exits 2 and leaves
+            # code=true.
+            other=0
+            grep -qvE '^(CHANGELOG\.md|\.changes/.+|.+\.(svg|png|jpe?g|gif|webp))$' <<<"$files" ||
+              other=$?
+            fixture=0
+            grep -qE '(^|/)testdata/' <<<"$files" || fixture=$?
+            if [ -n "$files" ] && [ "$other" = 1 ] && [ "$fixture" = 1 ]; then
               code=false
             fi
           fi
@@ -523,7 +532,8 @@ jobs:
       - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
 
   # The one check of this workflow that main's rules require, beside public-text. Red unless every
-  # job is green, or unless the pull request changes only the changelog and scope skipped the rest.
+  # job is green, or unless the pull request changes only the changelog or images and scope skipped
+  # the rest.
   verdict:
     if: ${{ always() }}
     needs: [scope, test, checks, gragas]
@@ -539,7 +549,7 @@ jobs:
           CODE: ${{ needs.scope.outputs.code }}
         run: |
           if [ "$CODE" = false ] && [ "$SCOPE" = success ]; then
-            echo "only the changelog changed: no other job ran"; exit 0
+            echo "only the changelog or images changed: no other job ran"; exit 0
           fi
           echo "results: $RESULTS"
           for r in $RESULTS; do
