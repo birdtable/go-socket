@@ -7,7 +7,8 @@
 // A visit to a page is twenty-odd requests: one process for the visit, not
 // one per request, and none between visits.
 //
-// It is built on coreos/go-systemd's activation, docker/go-connections'
+// It is built on coreos/go-systemd's activation, bored-engineer/go-launchd's
+// Files for the sockets launchd passes on macOS, docker/go-connections'
 // socket options, which give a Unix socket its mode and group before it
 // listens, gofrs/flock's lock, Microsoft/go-winio's named pipe on Windows,
 // and net/http. It adds what they lack: the rules that tell a socket a run

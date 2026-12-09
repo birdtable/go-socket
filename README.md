@@ -102,37 +102,28 @@ socket itself and serves until interrupted.
 
 | Package | What it does |
 |---|---|
-| [`listen`](https://pkg.go.dev/github.com/birdtable/go-socket/listen) | Serves HTTP on the sockets systemd or launchd pass, or on a socket or named pipe of its own, until the context ends or it's been idle long enough. It does more than `net.Listen`: it serves, and it exits when idle. |
-| [`peer`](https://pkg.go.dev/github.com/birdtable/go-socket/peer) | Says which user, and on Linux which process, is at the other end of a Unix socket, or which account is on a named pipe, and closes connections from anyone you don't trust. |
-| [`dial`](https://pkg.go.dev/github.com/birdtable/go-socket/dial) | Dials a socket or named pipe on this machine, and says when nothing is serving there. `Until` waits for a service to come up, and `Client` gives an HTTP client that reaches it. Local addresses only, not the network. |
-| [`caller`](https://pkg.go.dev/github.com/birdtable/go-socket/caller) | Reads who a front you trust, such as `tailscale serve` or a login proxy, says sent an HTTP request. It's about requests, not `runtime.Caller`'s stack frames. |
+| [`listen`](https://pkg.go.dev/github.com/birdtable/go-socket/listen) | Serves HTTP on the sockets systemd or launchd pass, or on a socket or named pipe of its own, until the context ends or it's been idle long enough. Built on [`coreos/go-systemd`](https://github.com/coreos/go-systemd) and [`bored-engineer/go-launchd`](https://github.com/bored-engineer/go-launchd) for the passed sockets, [`docker/go-connections`](https://github.com/docker/go-connections) for a socket's mode and group, [`gofrs/flock`](https://github.com/gofrs/flock) for the lock beside it, and [`Microsoft/go-winio`](https://github.com/microsoft/go-winio) for named pipes. |
+| [`peer`](https://pkg.go.dev/github.com/birdtable/go-socket/peer) | Says which user, and on Linux which process, is at the other end of a Unix socket, or which account is on a named pipe, and closes connections from anyone you don't trust. Built on [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys) for the kernel's answer, and [`Microsoft/go-winio`](https://github.com/microsoft/go-winio) for named pipes. |
+| [`dial`](https://pkg.go.dev/github.com/birdtable/go-socket/dial) | Dials a socket or named pipe on this machine, and says when nothing is serving there. `Until` waits for a service to come up, and `Client` gives an HTTP client that reaches it. Local addresses only, not the network. Built on `net`, and on Windows on `peer`'s pipe dial. |
+| [`caller`](https://pkg.go.dev/github.com/birdtable/go-socket/caller) | Reads who a front you trust, such as `tailscale serve` or a login proxy, says sent an HTTP request. It's about requests, not `runtime.Caller`'s stack frames. Built on the standard library alone. |
 
 No package imports another except `dial`, which dials a named pipe through `peer`, so use any of
 them alone or together. Each package's folder has a README that says what its calls promise.
 
-go-socket is built on [`coreos/go-systemd`](https://github.com/coreos/go-systemd) and [`bored-engineer/go-launchd`](https://github.com/bored-engineer/go-launchd) for the sockets systemd and launchd pass, [`docker/go-connections`](https://github.com/docker/go-connections) to make a socket with its mode and group, [`gofrs/flock`](https://github.com/gofrs/flock) for the lock beside a socket of `listen`'s own, [`Microsoft/go-winio`](https://github.com/microsoft/go-winio) for named pipes, and [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys) for the peer's user. [`go-testkit`](https://github.com/birdtable/go-testkit) is for its own tests only, and no public package imports it.
+[`birdtable/go-testkit`](https://github.com/birdtable/go-testkit) is for go-socket's own tests: no public package imports it.
 
 ## Platforms
 
-| System | Architecture | What CI proves |
-|---|---|---|
-| Linux | amd64 | tested, on `ubuntu-latest` |
-| Windows | amd64 | tested, on `windows-latest` |
-| macOS | arm64 | tested, on `macos-latest` |
-| Linux | arm64 | tested, on `ubuntu-24.04-arm` |
-| Windows | arm64 | tested, on `windows-11-arm` |
-| macOS | amd64 | built and vetted, not tested |
-| FreeBSD | amd64, arm64 | built and vetted, not tested |
-| NetBSD, OpenBSD, DragonFly BSD | amd64 | linted, not built or tested |
-
-What differs:
+go-socket runs on Linux, macOS and Windows. Each change is tested on Linux and Windows, on amd64
+and arm64, and on macOS on Apple silicon. Intel Macs and FreeBSD are built and vetted on amd64,
+not tested.
 
 - **Linux and macOS** have everything: activated sockets, Unix sockets of your own, and the
   peer's user from the kernel. Linux also gives the peer's process ID.
 - **Windows** listens on named pipes instead of Unix sockets, and names the peer by its account
   SID. `caller.TailscaledUID` isn't supported there.
-- **FreeBSD** reads the peer's user. **The other BSDs** can't say who the peer is, so
-  `peer.Listener` closes every connection there.
+- **FreeBSD** reads the peer's user. **NetBSD, OpenBSD and DragonFly BSD** can't say who the
+  peer is, so `peer.Listener` closes every connection there.
 
 ## Compared with
 

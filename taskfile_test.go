@@ -1413,7 +1413,7 @@ func TestTheAPIGateRunsInCIAndRelease(t *testing.T) {
 // TestCIRunsOnAllThreeSystemsForAPullRequest holds .github/workflows/test.yml to one os matrix of
 // Linux, Windows and macOS with no switch on the event: a pull request lands on a green run of all
 // three, and the pre-push hook runs no test of its own. workflows_test.go holds the matrix's
-// runners, by the README's table.
+// runners, by the README's Platforms.
 //
 // What it costs when this fails: a pull request lands with no run on macOS, or on a run of the
 // push alone, where nothing but the leak tier ran before it.
