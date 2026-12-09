@@ -268,7 +268,10 @@ func TestAReleaseMemberIsJudgedByHatchTests(t *testing.T) {
 }
 
 // judgedByHatchTests runs TestATestMemberIsJudgedByHatchTests's four rows for tier, test or
-// release, each as a parallel subtest of t.
+// release, each as a subtest of t: the pass first and alone, then the three red rows in parallel.
+// Each row builds the same hatch, testexec, testred and race runtime, and four at once on a cold
+// build cache built them four times over, the most of the root package's time on a 4-core
+// Windows runner; after the pass the red rows read them from the cache.
 func judgedByHatchTests(t *testing.T, tier string) {
 	t.Helper()
 	bin := taskBin(t)
@@ -291,13 +294,15 @@ func judgedByHatchTests(t *testing.T, tier string) {
 		// verdict is the end of hatch's last line on a red run, empty on a pass.
 		verdict string
 	}{
+		{"a test that passes", `func TestPress(t *testing.T) { t.Log("warm") }`, ``},
 		{"a test that fails", `func TestPress(t *testing.T) { t.Fatal("the fuser is cold") }`, `: red, tests failed`},
 		{"a test that skips", `func TestPress(t *testing.T) { t.Skip("the fuser is cold") }`, `: red, 1 skipped: example.invalid/kiosk.TestPress`},
 		{"no test", `var _ = testing.Short`, `: red, no tests ran`},
-		{"a test that passes", `func TestPress(t *testing.T) { t.Log("warm") }`, ``},
 	} {
 		t.Run(tier+", "+c.name, func(t *testing.T) {
-			t.Parallel()
+			if c.verdict != "" {
+				t.Parallel()
+			}
 			dir := t.TempDir()
 			if err := os.WriteFile(filepath.Join(dir, "Taskfile.yml"), []byte(taskfile), 0o600); err != nil {
 				t.Fatal(err)
