@@ -1,3 +1,0 @@
-kind: Changed
-body: 'For people working on go-socket: the second account''s dial test on Windows reads ERROR_ACCESS_DENIED from the error''s own code, without importing syscall, so the lint no longer excludes that file. A README test holds the Packages table to the module: one row per public package, each direct require named, and each package''s doc saying what it''s built on.'
-time: 2026-12-09T08:46:00.000000+00:00
