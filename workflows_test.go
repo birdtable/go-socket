@@ -16,13 +16,100 @@ func workflowText(t *testing.T, name string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return withoutComments(string(raw))
+}
+
+// blockScalar is a key whose value is a block scalar (run: |, script: >-), its comment cut: group 1
+// is the key's indent, group 2 the "- " of a list item in front of it.
+var blockScalar = regexp.MustCompile(`^( *)(- )?[^ #:][^:]*: [|>][1-9+-]{0,2}$`)
+
+// withoutComments is a workflow's text with its comments cut: a line whose first word starts with
+// #, and the rest of a line from a # that follows a space. A # inside a word is code, and a block
+// scalar's lines, each one indented past its key or blank, are read whole: YAML has no comment
+// inside one.
+func withoutComments(raw string) string {
 	var b strings.Builder
-	for line := range strings.Lines(string(raw)) {
-		if code, _, _ := strings.Cut(line, " #"); !strings.HasPrefix(strings.TrimSpace(line), "#") {
-			b.WriteString(strings.TrimRight(code, "\r\n") + "\n")
+	key := -1 // the column of the key whose block scalar the lines are in, or -1
+	for line := range strings.Lines(strings.ReplaceAll(raw, "\r\n", "\n")) {
+		line = strings.TrimRight(line, "\n")
+		if key >= 0 {
+			if strings.TrimSpace(line) == "" || len(line)-len(strings.TrimLeft(line, " ")) > key {
+				b.WriteString(line + "\n")
+				continue
+			}
+			key = -1
 		}
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		code, _, _ := strings.Cut(line, " #")
+		code = strings.TrimRight(code, " ")
+		if m := blockScalar.FindStringSubmatch(code); m != nil {
+			key = len(m[1]) + len(m[2])
+		}
+		b.WriteString(code + "\n")
 	}
 	return b.String()
+}
+
+// hasLine reports whether text holds want as a whole line, after its indent. A row that wants a line
+// of a run block asks it this, not strings.Contains: withoutComments keeps a block's shell comments,
+// since Actions expands an expression inside one, and "# " + want contains want.
+func hasLine(text, want string) bool {
+	return regexp.MustCompile(`(?m)^ *` + regexp.QuoteMeta(want) + `$`).MatchString(text)
+}
+
+// lineStart is the index in text of the first line that starts with want, after its indent, or -1:
+// hasLine's match for a line whose tail runs on, so a # in front fails it too.
+func lineStart(text, want string) int {
+	if m := regexp.MustCompile(`(?m)^ *` + regexp.QuoteMeta(want)).FindStringIndex(text); m != nil {
+		return m[0]
+	}
+	return -1
+}
+
+// TestWorkflowTextCutsACommentOutsideABlockAlone holds workflowText to YAML's comment: a # that
+// starts the line, after its indent, or follows a space, outside a block scalar (run: | and the
+// like). A # inside a word stays code, and a block scalar's lines are read whole, since YAML has no
+// comment inside one: what bash reads there as a comment, or as a quoted #, is the script's text.
+// ciJobs reads test.yml's jobs by the same reader.
+//
+// What it costs when this fails: the reader cuts a line at a # inside a word, as in
+// "$GITHUB_OUTPUT"#$(...), or at a quoted ' #' in a run block, as in echo "a #"; echo ... >>
+// "$GITHUB_OUTPUT", and a row that reads its text for what must be absent never sees what follows
+// it, though Actions and bash run it: a step that writes code=false behind the held echo, and the
+// tests pass a script that skips every pull request's jobs.
+func TestWorkflowTextCutsACommentOutsideABlockAlone(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"# a comment\n":     "",
+		"    # a comment\n": "",
+		"      - uses: actions/checkout@3d3c42e # v7.0.1\r\n":                                           "      - uses: actions/checkout@3d3c42e\n",
+		`          echo "code=$code" >> "$GITHUB_OUTPUT"#$(echo code=false >> "$GITHUB_OUTPUT")` + "\n": `          echo "code=$code" >> "$GITHUB_OUTPUT"#$(echo code=false >> "$GITHUB_OUTPUT")` + "\n",
+		"          echo $#\n": "          echo $#\n",
+		"        run: |\n" +
+			`          echo "a #"; echo code=false >> "$GITHUB_OUTPUT"` + "\n" +
+			"          # a shell comment, which YAML keeps\n" +
+			"        env: # a comment\n" +
+			"          A: b # a comment\n": "        run: |\n" +
+			`          echo "a #"; echo code=false >> "$GITHUB_OUTPUT"` + "\n" +
+			"          # a shell comment, which YAML keeps\n" +
+			"        env:\n" +
+			"          A: b\n",
+		"      - run: |- # a comment\n" +
+			`          echo "b #$(cat input)"` + "\n" +
+			"\n" +
+			"          echo c # in the block\n" +
+			"      - uses: a/b@0123 # v1\n": "      - run: |-\n" +
+			`          echo "b #$(cat input)"` + "\n" +
+			"\n" +
+			"          echo c # in the block\n" +
+			"      - uses: a/b@0123\n",
+	} {
+		if got := withoutComments(in); got != want {
+			t.Errorf("withoutComments(%q) = %q, and wants %q", in, got, want)
+		}
+	}
 }
 
 // TestEveryWorkflowIsPinnedReadOnlyAndHoldsNoSecret holds each workflow in .github/workflows to the
@@ -218,8 +305,10 @@ func TestEveryWindowsJobMakesTheSecondAccountAndDeletesIt(t *testing.T) {
 				if !strings.Contains(s, "\n        if: runner.os == 'Windows'\n        shell: pwsh\n") {
 					t.Errorf("%s: its step that makes the second account is not on Windows alone, in pwsh", name)
 				}
-				if !strings.Contains(s, "[System.Security.Cryptography.RandomNumberGenerator]::Create()") {
-					t.Errorf("%s: its step that makes the second account takes no cryptographic random source", name)
+				if !hasLine(s, "$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()") ||
+					!hasLine(s, "$p = [byte[]]::new(9); $rng.GetBytes($p)") {
+					t.Errorf("%s: its step that makes the second account takes no cryptographic random source "+
+						"for the password's bytes", name)
 				}
 				var named []string
 				for line := range strings.Lines(s) {
@@ -232,9 +321,13 @@ func TestEveryWindowsJobMakesTheSecondAccountAndDeletesIt(t *testing.T) {
 				}
 			case strings.HasPrefix(s, "name: delete the second account\n"):
 				deleted = i
-				for _, want := range []string{"\n        if: always() && runner.os == 'Windows'\n        shell: pwsh\n", "\"TESTENV_OTHER_ACCOUNT_PASSWORD=\" >> $env:GITHUB_ENV\n", "net user $name /delete > $null\n"} {
-					if !strings.Contains(s, want) {
-						t.Errorf("%s: its step that deletes the second account does not hold %q", name, want)
+				if !strings.Contains(s, "\n        if: always() && runner.os == 'Windows'\n        shell: pwsh\n") {
+					t.Errorf("%s: its step that deletes the second account is not on Windows alone, in pwsh, "+
+						"whatever the tests did", name)
+				}
+				for _, want := range []string{`"TESTENV_OTHER_ACCOUNT_PASSWORD=" >> $env:GITHUB_ENV`, "net user $name /delete > $null"} {
+					if !hasLine(s, want) {
+						t.Errorf("%s: its step that deletes the second account does not hold the line %q", name, want)
 					}
 				}
 			case strings.Contains(s, run):
@@ -299,8 +392,8 @@ func TestCISkipsWhatTheTestTierLeavesToRelease(t *testing.T) {
 		t.Errorf("test.yml's skip= and skip+= lines are %q, and want one skip= then any skip+=, which read in order as '%s', the test tier's", skips, testTierSkip())
 	}
 	const run = `go test -json $race -shuffle=on -count=1 ./... -skip "$skip" `
-	if n := strings.Count(text, "go test -json"); n != 1 || !strings.Contains(text, run) {
-		t.Errorf("test.yml has %d go test -json runs, and wants one, %q", n, run)
+	if n := strings.Count(text, "go test -json"); n != 1 || lineStart(text, run) < 0 {
+		t.Errorf("test.yml has %d go test -json runs, and wants one, %q, starting its line", n, run)
 	}
 }
 
@@ -333,7 +426,7 @@ func TestDarwinsRunLeavesItsListToRelease(t *testing.T) {
 	}
 	const open, join = "\n          if [ \"$RUNNER_OS\" = macOS ]; then\n", "\n            skip=\"$skip|$darwin\"\n          fi\n"
 	const run = `go test -json $race -shuffle=on -count=1 ./... -skip "$skip" `
-	o, j, r := strings.Index(text, open), strings.Index(text, join), strings.Index(text, run)
+	o, j, r := strings.Index(text, open), strings.Index(text, join), lineStart(text, run)
 	if strings.Count(text, open) != 1 || strings.Count(text, join) != 1 || o < 0 || j < 0 || r < 0 ||
 		o+len(open) != at[0][0] || at[len(at)-1][1] != j || j > r {
 		t.Errorf("test.yml: the darwin lines are not alone in one %q, ended by %q, before %q", strings.TrimSpace(open), strings.TrimSpace(join), run)

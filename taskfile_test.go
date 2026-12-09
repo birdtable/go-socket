@@ -1441,7 +1441,7 @@ func TestCIRunsOnAllThreeSystemsForAPullRequest(t *testing.T) {
 			t.Errorf("test.yml's os matrix does not hold %s", runner)
 		}
 	}
-	head, _, _ := strings.Cut(file, "\njobs:\n")
+	head, _, _ := strings.Cut(withoutComments(file), "\njobs:\n")
 	texts := map[string]string{"its head": head}
 	for name, job := range ciJobs(t) {
 		texts["its job "+name] = job
@@ -1453,11 +1453,10 @@ func TestCIRunsOnAllThreeSystemsForAPullRequest(t *testing.T) {
 	}
 	for where, text := range texts {
 		for line := range strings.Lines(text) {
-			code := cutComment(line)
-			if !strings.Contains(code, "github.event_name") {
+			if !strings.Contains(line, "github.event_name") {
 				continue
 			}
-			if code = strings.TrimSpace(code); where == "its job scope" && admitted[code] > 0 {
+			if code := strings.TrimSpace(line); where == "its job scope" && admitted[code] > 0 {
 				admitted[code]--
 				continue
 			}
@@ -1466,52 +1465,16 @@ func TestCIRunsOnAllThreeSystemsForAPullRequest(t *testing.T) {
 	}
 }
 
-// cutComment is line without its comment: from a # that starts the line or follows a space or a
-// tab, which is where YAML and bash both start one. A # inside a word, as in
-// "$GITHUB_OUTPUT"#$(...), is the word's own to bash, and stays.
-func cutComment(line string) string {
-	for i := range len(line) {
-		if line[i] == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
-			return line[:i]
-		}
-	}
-	return line
-}
-
-// TestCIJobsCutsACommentOnlyWhereYAMLAndBashStartOne holds cutComment to a comment's start: a #
-// at the line's start or after a space, and not one inside a word, which bash runs.
-//
-// What it costs when this fails: a line of test.yml with a tail after a # inside a word reads to
-// the CI tests as the line before it, as a step that writes code=false to the job's output behind
-// the held echo, and the tests pass a script that skips every pull request's jobs.
-func TestCIJobsCutsACommentOnlyWhereYAMLAndBashStartOne(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct{ line, want string }{
-		{"# a comment\n", ""},
-		{"    # a comment\n", "    "},
-		{"      - uses: actions/checkout@3d3c42e # v7.0.1\n", "      - uses: actions/checkout@3d3c42e "},
-		{"\tx: 1\t# a comment\n", "\tx: 1\t"},
-		{
-			`          echo "code=$code" >> "$GITHUB_OUTPUT"#$(echo code=false >> "$GITHUB_OUTPUT")` + "\n",
-			`          echo "code=$code" >> "$GITHUB_OUTPUT"#$(echo code=false >> "$GITHUB_OUTPUT")` + "\n",
-		},
-		{"          echo $#\n", "          echo $#\n"},
-	} {
-		if got := cutComment(c.line); got != c.want {
-			t.Errorf("cutComment(%q) = %q, and wants %q", c.line, got, c.want)
-		}
-	}
-}
-
 // ciJobs returns each job of .github/workflows/test.yml by its name, its lines with every comment
-// cut by cutComment, so a word in a comment never passes for a setting.
+// cut by withoutComments, workflowText's reader, so a word in a comment never passes for a setting,
+// and a run block's lines are read whole.
 func ciJobs(t *testing.T) map[string]string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, body, ok := strings.Cut(string(raw), "\njobs:\n")
+	_, body, ok := strings.Cut(withoutComments(string(raw)), "\njobs:\n")
 	if !ok {
 		t.Fatal("test.yml has no jobs")
 	}
@@ -1519,8 +1482,7 @@ func ciJobs(t *testing.T) map[string]string {
 	jobs := map[string]string{}
 	name := ""
 	for line := range strings.Lines(body) {
-		code := cutComment(line)
-		code = strings.TrimRight(code, " \r\n")
+		code := strings.TrimRight(line, " \n")
 		switch m := jobName.FindStringSubmatch(code); {
 		case strings.TrimSpace(code) == "":
 		case m != nil:
@@ -1606,6 +1568,9 @@ func TestCISkipsOnlyAPullRequestThatChangesTheChangelogAlone(t *testing.T) {
         run: |
           code=true
           if [ "$EVENT" = pull_request ]; then
+            # The pull request's merge commit against its first parent, main: exactly what the
+            # pull request changes. --no-renames names both sides of a rename, so a code file
+            # moved under .changes/ still counts as code.
             files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
             if [ -n "$files" ] &&
               ! grep -qvE '^(CHANGELOG\.md|\.changes/.+)$' <<<"$files"; then
