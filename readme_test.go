@@ -1,6 +1,7 @@
 package gosocket_test
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -252,7 +253,7 @@ func publicPackages(t *testing.T) []pkg {
 		}
 		files, err := filepath.Glob(filepath.Join(path, "*.go"))
 		if err != nil {
-			return err
+			return fmt.Errorf("the Go files of %s: %w", path, err)
 		}
 		var doc strings.Builder
 		var imports []string
@@ -263,7 +264,7 @@ func publicPackages(t *testing.T) []pkg {
 			}
 			f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ParseComments|parser.ImportsOnly)
 			if err != nil {
-				return err
+				return fmt.Errorf("parse %s: %w", file, err)
 			}
 			found = true
 			command = command || f.Name.Name == "main"

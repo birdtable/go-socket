@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'The README''s Packages table says what each package is built on, and its Platforms section says in a few lines where go-socket is tested, in place of the systems table. listen''s package doc now names go-launchd, which it uses for the sockets launchd passes on macOS.'
+time: 2026-12-09T08:45:00.000000+00:00

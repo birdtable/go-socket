@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -37,8 +36,8 @@ func TestASecondAccountsPipeIsErrPermissionThroughDialNeverErrNotRunning(t *test
 	if c != nil {
 		_ = c.Close()
 	}
-	if !errors.Is(err, fs.ErrPermission) || !slices.Contains(codes(err), errorAccessDenied) || errors.Is(err, dial.ErrNotRunning) || !strings.Contains(fmt.Sprint(err), strconv.Quote(name)) {
-		t.Errorf("dial.Local at a second account's pipe: %v (the system's codes in it %v), and want fs.ErrPermission with ERROR_ACCESS_DENIED (%d) in it, quoting the name, never ErrNotRunning", err, codes(err), errorAccessDenied)
+	if n, ok := code(err); !errors.Is(err, fs.ErrPermission) || !ok || n != errorAccessDenied || errors.Is(err, dial.ErrNotRunning) || !strings.Contains(fmt.Sprint(err), strconv.Quote(name)) {
+		t.Errorf("dial.Local at a second account's pipe: %v (the system's code in it %d, found %t), and want fs.ErrPermission with ERROR_ACCESS_DENIED (%d) in it, quoting the name, never ErrNotRunning", err, n, ok, errorAccessDenied)
 	}
 	c, err = dial.Until(ctx, name, time.Millisecond)
 	if c != nil {
@@ -49,25 +48,26 @@ func TestASecondAccountsPipeIsErrPermissionThroughDialNeverErrNotRunning(t *test
 	}
 }
 
-// codes is every Windows error code in err's tree, in the order errors.Is walks it: each error
-// that is a bare number, as the system's errors are, read without naming the package that types
-// them.
-func codes(err error) []uint64 {
-	if err == nil {
-		return nil
+// systemError is the methods the system's own error has on Windows, read without naming the
+// package that types it: Is, which makes ERROR_ACCESS_DENIED fs.ErrPermission, and Temporary and
+// Timeout. No wrapper on the dial's path has all three.
+type systemError interface {
+	error
+	Is(target error) bool
+	Temporary() bool
+	Timeout() bool
+}
+
+// code is the Windows error code in err's tree: the number the first systemError in it holds, and
+// whether one is there and is a number, as the system's error is.
+func code(err error) (uint64, bool) {
+	var sys systemError
+	if !errors.As(err, &sys) {
+		return 0, false
 	}
-	if v := reflect.ValueOf(err); v.Kind() == reflect.Uintptr {
-		return []uint64{v.Uint()}
+	v := reflect.ValueOf(sys)
+	if v.Kind() != reflect.Uintptr {
+		return 0, false
 	}
-	switch u := err.(type) {
-	case interface{ Unwrap() error }:
-		return codes(u.Unwrap())
-	case interface{ Unwrap() []error }:
-		var cs []uint64
-		for _, e := range u.Unwrap() {
-			cs = append(cs, codes(e)...)
-		}
-		return cs
-	}
-	return nil
+	return v.Uint(), true
 }
