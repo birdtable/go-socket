@@ -1548,8 +1548,9 @@ func TestCIRunsTheTestsAloneInOneMacOSJob(t *testing.T) {
 
 // TestCISkipsOnlyAPullRequestThatChangesTheChangelogAlone holds the scope job's diff step to its
 // exact script, the comments aside: only a pull request whose merge commit changes files, every
-// one of them CHANGELOG.md or under .changes/, sets code=false and so runs no job but scope and
-// verdict. A dispatch, a diff git can't read and an empty diff all run every job. The diff runs
+// one of them CHANGELOG.md, under .changes/ or an image outside testdata/, sets code=false and so
+// runs no job but scope and verdict. A dispatch, a diff git can't read, an empty diff and a grep
+// that fails all run every job. The diff runs
 // with --no-renames, so a rename names its old path too: git diff's default prints only the new
 // one, and a code file renamed under .changes/ would read as a changelog change.
 // The job's one output, code, is that step's own, so no constant can stand in for the filter.
@@ -1572,8 +1573,16 @@ func TestCISkipsOnlyAPullRequestThatChangesTheChangelogAlone(t *testing.T) {
             # pull request changes. --no-renames names both sides of a rename, so a code file
             # moved under .changes/ still counts as code.
             files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
-            if [ -n "$files" ] &&
-              ! grep -qvE '^(CHANGELOG\.md|\.changes/.+)$' <<<"$files"; then
+            # Not code: the changelog, and an image by its extension, unless it is under
+            # testdata/, where a test may read it. Each grep reads a here-string, not a pipe. Only
+            # exit 1, no line matched, from both greps skips: a grep that fails exits 2 and leaves
+            # code=true.
+            other=0
+            grep -qvE '^(CHANGELOG\.md|\.changes/.+|.+\.(svg|png|jpe?g|gif|webp))$' <<<"$files" ||
+              other=$?
+            fixture=0
+            grep -qE '(^|/)testdata/' <<<"$files" || fixture=$?
+            if [ -n "$files" ] && [ "$other" = 1 ] && [ "$fixture" = 1 ]; then
               code=false
             fi
           fi
@@ -1609,9 +1618,16 @@ func TestCISkipsOnlyAPullRequestThatChangesTheChangelogAlone(t *testing.T) {
 // file is the changelog's". Where git is Git for Windows', the step's bash is the bin/bash.exe
 // beside it, as a workflow's shell: bash is on Windows.
 //
+// Images: docs/mark's five marks, alone or with the changelog, and an image of each kind outside
+// testdata/ want code=false. An image beside a code path, an image under testdata/, a Go file
+// named x.svg.go or docs/mark.go, and a Go or text file in docs/mark/ want code=true, and so do the
+// marks when grep fails: a stand-in grep in front of the script exits 2 when GREP_FAILS is set.
+//
 // What it costs when this fails: a pull request that changes code and a long list of other files,
 // as a corpus or a vendored tree does, lands on a run with no test, no lint and no gragas, and the
-// run is green.
+// run is green. A filter that reads any image as no code, or grep's exit 2 as "no code path",
+// lands a code change the same way; one that reads no image as no code runs every job on a change
+// of marks alone, and verdict waits on the slowest runner for a change no test reads.
 func TestCIScopesAPullRequestThatChangesCodeAsCodeHoweverManyFilesItChanges(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
@@ -1644,16 +1660,32 @@ func TestCIScopesAPullRequestThatChangesCodeAsCodeHoweverManyFilesItChanges(t *t
 	for i := range 5000 {
 		changelog += fmt.Sprintf(".changes/unreleased/Changed-20261209-%05d-a-long-name.yaml\n", i)
 	}
-	for _, c := range []struct{ name, files, want string }{
-		{"one code path and 5,000 of the changelog's", "cmd/kiosk/main.go\n" + changelog, "code=true\n"},
-		{"5,000 of the changelog's alone", changelog, "code=false\n"},
+	marks := "docs/mark/go-socket-banner-dark.svg\ndocs/mark/go-socket-banner-light.svg\n" +
+		"docs/mark/go-socket-dark.svg\ndocs/mark/go-socket-light.svg\ndocs/mark/go-socket-small.svg\n"
+	for _, c := range []struct {
+		name, files, want string
+		grepFails         bool
+	}{
+		{"one code path and 5,000 of the changelog's", "cmd/kiosk/main.go\n" + changelog, "code=true\n", false},
+		{"5,000 of the changelog's alone", changelog, "code=false\n", false},
+		{"docs/mark's five marks", marks, "code=false\n", false},
+		{"docs/mark's five marks and CHANGELOG.md", marks + "CHANGELOG.md\n", "code=false\n", false},
+		{"an image of each kind outside testdata/", "a.svg\nb/c.png\nd.jpg\ne/f.jpeg\ng.gif\nh/i.webp\n", "code=false\n", false},
+		{"an SVG and one code path", "docs/mark/go-socket-light.svg\ncmd/kiosk/main.go\n", "code=true\n", false},
+		{"an image under testdata/", "kiosk/testdata/golden.png\n", "code=true\n", false},
+		{"a Go file named x.svg.go", "x.svg.go\n", "code=true\n", false},
+		{"a Go file named docs/mark.go", "docs/mark.go\n", "code=true\n", false},
+		{"a Go file in docs/mark/", "docs/mark/x.go\n", "code=true\n", false},
+		{"a text file in docs/mark/", "docs/mark/README.md\n", "code=true\n", false},
+		{"docs/mark's five marks, with grep failing", marks, "code=true\n", true},
 	} {
 		dir := t.TempDir()
 		files, output := filepath.Join(dir, "files"), filepath.Join(dir, "output")
 		if err := os.WriteFile(files, []byte(c.files), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		stand := "git() { cat \"$FILES\"; }\n"
+		stand := "git() { cat \"$FILES\"; }\n" +
+			"grep() { if [ -n \"${GREP_FAILS-}\" ]; then return 2; fi; command grep \"$@\"; }\n"
 		if err := os.WriteFile(filepath.Join(dir, "step.sh"), []byte(stand+script), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -1661,6 +1693,9 @@ func TestCIScopesAPullRequestThatChangesCodeAsCodeHoweverManyFilesItChanges(t *t
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "EVENT=pull_request", "FILES="+filepath.ToSlash(files),
 			"GITHUB_OUTPUT="+filepath.ToSlash(output))
+		if c.grepFails {
+			cmd.Env = append(cmd.Env, "GREP_FAILS=1")
+		}
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("test.yml's diff step, for %s: %v\n%.500s", c.name, err, out)
 		}
