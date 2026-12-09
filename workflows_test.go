@@ -59,15 +59,6 @@ func hasLine(text, want string) bool {
 	return regexp.MustCompile(`(?m)^ *` + regexp.QuoteMeta(want) + `$`).MatchString(text)
 }
 
-// lineStart is the index in text of the first line that starts with want, after its indent, or -1:
-// hasLine's match for a line whose tail runs on, so a # in front fails it too.
-func lineStart(text, want string) int {
-	if m := regexp.MustCompile(`(?m)^ *` + regexp.QuoteMeta(want)).FindStringIndex(text); m != nil {
-		return m[0]
-	}
-	return -1
-}
-
 // TestWorkflowTextCutsACommentOutsideABlockAlone holds workflowText to YAML's comment: a # that
 // starts the line, after its indent, or follows a space, outside a block scalar (run: | and the
 // like). A # inside a word stays code, and a block scalar's lines are read whole, since YAML has no
@@ -254,14 +245,16 @@ func workflowSteps(t *testing.T, name string) []string {
 }
 
 // TestEveryWindowsJobMakesTheSecondAccountAndDeletesIt holds each workflow that runs a job on
-// Windows to the second account peer's tests of one run as (peer/secondaccount_windows_test.go):
-// a step on Windows alone makes it before the step that runs the tests, and a step after that one
-// deletes it on every path and blanks its password. The password is masked before its first use,
-// and named on five lines alone: its making from a random source in two, under 100 characters
-// each, its mask, net user's add, and the line that hands it to the steps after through
-// GITHUB_ENV; nothing else in the workflow names
-// it, or the variable that holds it, but the delete step's blanking. A workflow on Windows that
-// this test does not know the test step of is red, so a new one is held too.
+// Windows to the second account peer's tests of one run as (peer/secondaccount_windows_test.go).
+// release-tier.yml makes it in a step on Windows alone before the step that runs the tests, and a
+// step after that one deletes it on every path and blanks its password. test.yml's ci job hands
+// go-lib.yml .github/ci/prepare.sh and .github/ci/cleanup.sh, which go-lib runs before its tests
+// and after them on every path, and on Windows alone those run .github/ci/second-account.ps1's
+// make and delete. The password is masked before its first use, and named on five lines alone:
+// its making from a random source in two, under 100 characters each, its mask, net user's add,
+// and the line that hands it to the steps after through GITHUB_ENV; nothing else names it, or
+// the variable that holds it, but the delete's blanking. A workflow on Windows that this test
+// does not know is red, so a new one is held too.
 //
 // What it costs when this fails: a Windows job runs with no second account, and its tests of one
 // are red or, through the tier, left out; the password is printed in a public log; or an account
@@ -272,18 +265,6 @@ func TestEveryWindowsJobMakesTheSecondAccountAndDeletesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// testStep is the command, by workflow, of the step that runs peer's tests on Windows.
-	testStep := map[string]string{
-		"test.yml":         "go test -json $race -shuffle=on -count=1 ./...",
-		"release-tier.yml": `task release VERSION="$VERSION"`,
-	}
-	pwLines := []string{
-		`$pw = [System.Convert]::ToBase64String($p) -replace '[+/]', 'x'`,
-		`$pw = $pw.Substring(0, 11) + 'aZ7'`,
-		`"::add-mask::$pw"`,
-		`net user $name $pw /add /expires:never > $null`,
-		`"TESTENV_OTHER_ACCOUNT_PASSWORD=$pw" >> $env:GITHUB_ENV`,
-	}
 	windows := 0
 	for _, f := range files {
 		name := filepath.Base(f)
@@ -292,185 +273,250 @@ func TestEveryWindowsJobMakesTheSecondAccountAndDeletesIt(t *testing.T) {
 			continue
 		}
 		windows++
-		run, known := testStep[name]
-		if !known {
-			t.Errorf("%s runs a job on Windows, and this test does not know its step that runs the tests", name)
-			continue
-		}
-		made, tested, deleted := -1, -1, -1
-		for i, s := range workflowSteps(t, name) {
-			switch {
-			case strings.HasPrefix(s, "name: make the second account\n"):
-				made = i
-				if !strings.Contains(s, "\n        if: runner.os == 'Windows'\n        shell: pwsh\n") {
-					t.Errorf("%s: its step that makes the second account is not on Windows alone, in pwsh", name)
-				}
-				if !hasLine(s, "$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()") ||
-					!hasLine(s, "$p = [byte[]]::new(9); $rng.GetBytes($p)") {
-					t.Errorf("%s: its step that makes the second account takes no cryptographic random source "+
-						"for the password's bytes", name)
-				}
-				var named []string
-				for line := range strings.Lines(s) {
-					if strings.Contains(line, "$pw") {
-						named = append(named, strings.TrimSpace(line))
-					}
-				}
-				if !slices.Equal(named, pwLines) {
-					t.Errorf("%s: the lines that name the password are %q, and want %q, its mask before its first use", name, named, pwLines)
-				}
-			case strings.HasPrefix(s, "name: delete the second account\n"):
-				deleted = i
-				if !strings.Contains(s, "\n        if: always() && runner.os == 'Windows'\n        shell: pwsh\n") {
-					t.Errorf("%s: its step that deletes the second account is not on Windows alone, in pwsh, "+
-						"whatever the tests did", name)
-				}
-				for _, want := range []string{`"TESTENV_OTHER_ACCOUNT_PASSWORD=" >> $env:GITHUB_ENV`, "net user $name /delete > $null"} {
-					if !hasLine(s, want) {
-						t.Errorf("%s: its step that deletes the second account does not hold the line %q", name, want)
-					}
-				}
-			case strings.Contains(s, run):
-				tested = i
-			}
-			if strings.Contains(s, "TESTENV_OTHER_ACCOUNT_PASSWORD") && i != made && i != deleted {
-				t.Errorf("%s: a step but the two of the second account names its password's variable:\n%s", name, s)
-			}
-		}
-		if made < 0 || tested < 0 || deleted < 0 || made >= tested || tested >= deleted {
-			t.Errorf("%s: the second account's steps are at %d and %d, and the tests' at %d: want it made before the tests and deleted after them", name, made, deleted, tested)
+		switch name {
+		case "test.yml":
+			secondAccountByGoLib(t, text)
+		case "release-tier.yml":
+			secondAccountBySteps(t, name, `task release VERSION="$VERSION"`)
+		default:
+			t.Errorf("%s runs a job on Windows, and this test does not know where it makes the second account", name)
 		}
 	}
-	if windows != len(testStep) {
-		t.Errorf("%d workflows run a job on Windows, and want the %d this test knows", windows, len(testStep))
+	if windows != 2 {
+		t.Errorf("%d workflows run a job on Windows, and want the 2 this test knows", windows)
 	}
 }
 
-// TestTheTestWorkflowRunsOnEveryRunnerTheREADMECallsTested holds test.yml's matrix: every run, a
-// pull request's as well as a push's, a v tag's and one by hand, tests on Linux and Windows on
-// amd64 and arm64 and on macOS, every job to its end whatever another job does. A pull request
-// lands on that run, since the pre-push hook runs the leak tier alone.
-//
-// What it costs when this fails: the README calls a system tested that no job tests, a pull
-// request lands with no run on a system the README names, or one red job cancels the others and
-// hides what they would have shown.
-func TestTheTestWorkflowRunsOnEveryRunnerTheREADMECallsTested(t *testing.T) {
-	t.Parallel()
-	text := workflowText(t, "test.yml")
-	want := "\n        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]\n"
-	if !strings.Contains(text, want) {
-		t.Errorf("test.yml: its os matrix is not %q", strings.TrimSpace(want))
-	}
-	if !regexp.MustCompile(`(?m)^      fail-fast: false\n`).MatchString(text) {
-		t.Error("test.yml: its matrix is not fail-fast: false")
-	}
-}
-
-// TestCISkipsWhatTheTestTierLeavesToRelease holds test.yml's go test to the test tier's own
-// -skip, testTierSkip: one skip= line in the workflow, then any skip+= lines, as
-// TestCILinesAreUnder100Characters wants once the names outgrow one line, their pieces in order
-// the tier's names and no other; and the one go test run that takes it. Those tests run in
-// release, which release-tier.yml runs on every system a tag claims, so CI's run of a pull
-// request is the test tier's, held to its line.
-//
-// What it costs when this fails: CI runs a test the tier leaves to release, and a pull request's
-// run holds a release test's time against the test tier's line; or CI skips a test the tier
-// runs, and no pull request's run proves it.
-func TestCISkipsWhatTheTestTierLeavesToRelease(t *testing.T) {
-	t.Parallel()
-	text := workflowText(t, "test.yml")
-	skips := regexp.MustCompile(`(?m)^ +skip(\+?)='([^']*)'$`).FindAllStringSubmatch(text, -1)
-	var pattern string
-	firsts := 0
-	for _, s := range skips {
-		if s[1] == "" {
-			firsts++
-		}
-		pattern += s[2]
-	}
-	if len(skips) == 0 || skips[0][1] != "" || firsts != 1 || pattern != testTierSkip() {
-		t.Errorf("test.yml's skip= and skip+= lines are %q, and want one skip= then any skip+=, which read in order as '%s', the test tier's", skips, testTierSkip())
-	}
-	const run = `go test -json $race -shuffle=on -count=1 ./... -skip "$skip" `
-	if n := strings.Count(text, "go test -json"); n != 1 || lineStart(text, run) < 0 {
-		t.Errorf("test.yml has %d go test -json runs, and wants one, %q, starting its line", n, run)
-	}
-}
-
-// TestDarwinsRunLeavesItsListToRelease holds test.yml's macOS-only skip to darwinOnly: inside one
-// macOS check before go test, one darwin= line then any darwin+= lines, which read in order as
-// darwinOnly's names, added to the tier's skip. Each name is a test function, of this package
-// or of listen. Release's skip names none of them, and release-tier.yml runs release on
-// macos-latest, so every one runs on darwin before every tag.
-//
-// What it costs when this fails: darwin's pull request run skips a test the list does not name,
-// or on every system and not on macOS alone; a name is no test's, so the skip hides nothing it
-// says; or release skips one too, and no run on darwin ever proves it.
-func TestDarwinsRunLeavesItsListToRelease(t *testing.T) {
-	t.Parallel()
-	text := workflowText(t, "test.yml")
-	root, listen := darwinOnly()
-	names := slices.Concat(root, listen)
-	want := "^(" + strings.Join(names, "|") + ")$"
-	at := regexp.MustCompile(`(?m)^ +darwin(\+?)='([^']*)'$`).FindAllStringSubmatchIndex(text, -1)
-	var pattern string
-	firsts := 0
-	for _, m := range at {
-		if m[3] == m[2] {
-			firsts++
-		}
-		pattern += text[m[4]:m[5]]
-	}
-	if len(at) == 0 || at[0][3] != at[0][2] || firsts != 1 || pattern != want {
-		t.Fatalf("test.yml's darwin= and darwin+= lines read %q, and want one darwin= then any darwin+=, which read in order as '%s'", pattern, want)
-	}
-	const open, join = "\n          if [ \"$RUNNER_OS\" = macOS ]; then\n", "\n            skip=\"$skip|$darwin\"\n          fi\n"
-	const run = `go test -json $race -shuffle=on -count=1 ./... -skip "$skip" `
-	o, j, r := strings.Index(text, open), strings.Index(text, join), lineStart(text, run)
-	if strings.Count(text, open) != 1 || strings.Count(text, join) != 1 || o < 0 || j < 0 || r < 0 ||
-		o+len(open) != at[0][0] || at[len(at)-1][1] != j || j > r {
-		t.Errorf("test.yml: the darwin lines are not alone in one %q, ended by %q, before %q", strings.TrimSpace(open), strings.TrimSpace(join), run)
-	}
-	listenDeclares(t, listen)
-	taskfile, err := os.ReadFile("Taskfile.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := regexp.MustCompile(`-skip '\{\{if eq \.TIER "release"\}\}([^{]+)\{\{else\}\}`).FindSubmatch(taskfile)
-	if m == nil {
-		t.Fatal("Taskfile.yml's test task names no skip for release")
-	}
-	release := regexp.MustCompile(string(m[1]))
-	for _, name := range names {
-		if release.MatchString(name) {
-			t.Errorf("release's skip %s takes %s, which darwin's pull request run leaves to release", m[1], name)
-		}
-	}
-	if !strings.Contains(workflowText(t, "release-tier.yml"), "\n        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]\n") {
-		t.Error("release-tier.yml's matrix does not hold macos-latest")
-	}
-}
-
-// listenDeclares fails t unless listen's test files declare each of names once, as a test
-// function: a name no test has would make a skip that hides nothing it says.
-func listenDeclares(t *testing.T, names []string) {
+// secondAccountMade fails t unless made, the pwsh that makes the second account, takes the
+// password's bytes from a cryptographic random source and names the password on pwLines alone.
+func secondAccountMade(t *testing.T, where, made string) {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join("listen", "*_test.go"))
-	if err != nil || len(files) == 0 {
-		t.Fatalf("listen's test files: %v, %d", err, len(files))
+	// pwLines are the lines that name the second account's password, in order: its making from a
+	// random source in two, its mask before its first use, net user's add, and the line that hands
+	// it to the steps after through GITHUB_ENV.
+	pwLines := []string{
+		`$pw = [System.Convert]::ToBase64String($p) -replace '[+/]', 'x'`,
+		`$pw = $pw.Substring(0, 11) + 'aZ7'`,
+		`"::add-mask::$pw"`,
+		`net user $name $pw /add /expires:never > $null`,
+		`"TESTENV_OTHER_ACCOUNT_PASSWORD=$pw" >> $env:GITHUB_ENV`,
 	}
-	var src strings.Builder
-	for _, f := range files {
-		raw, err := os.ReadFile(f)
+	if !hasLine(made, "$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()") ||
+		!hasLine(made, "$p = [byte[]]::new(9); $rng.GetBytes($p)") {
+		t.Errorf("%s: what makes the second account takes no cryptographic random source for the "+
+			"password's bytes", where)
+	}
+	var named []string
+	for line := range strings.Lines(made) {
+		if strings.Contains(line, "$pw") {
+			named = append(named, strings.TrimSpace(line))
+		}
+	}
+	if !slices.Equal(named, pwLines) {
+		t.Errorf("%s: the lines that name the password are %q, and want %q, its mask before its first use", where, named, pwLines)
+	}
+}
+
+// secondAccountDeleted fails t unless deleted, the pwsh that deletes the second account, blanks
+// its password and deletes it, and names the password's variable in the blanking alone.
+func secondAccountDeleted(t *testing.T, where, deleted string) {
+	t.Helper()
+	const blank = `"TESTENV_OTHER_ACCOUNT_PASSWORD=" >> $env:GITHUB_ENV`
+	for _, want := range []string{blank, "net user $name /delete > $null"} {
+		if !hasLine(deleted, want) {
+			t.Errorf("%s: what deletes the second account does not hold the line %q", where, want)
+		}
+	}
+	for line := range strings.Lines(deleted) {
+		if strings.Contains(line, "TESTENV_OTHER_ACCOUNT_PASSWORD") && strings.TrimSpace(line) != blank {
+			t.Errorf("%s: what deletes the second account names its password's variable but in the "+
+				"blanking: %s", where, strings.TrimSpace(line))
+		}
+	}
+}
+
+// secondAccountBySteps holds a workflow that makes the second account in steps of its own: a step
+// on Windows alone, in pwsh, makes it before the step whose text holds run, and a step after that
+// one deletes it whatever the tests did; no other step names the password's variable.
+func secondAccountBySteps(t *testing.T, name, run string) {
+	t.Helper()
+	made, tested, deleted := -1, -1, -1
+	for i, s := range workflowSteps(t, name) {
+		switch {
+		case strings.HasPrefix(s, "name: make the second account\n"):
+			made = i
+			if !strings.Contains(s, "\n        if: runner.os == 'Windows'\n        shell: pwsh\n") {
+				t.Errorf("%s: its step that makes the second account is not on Windows alone, in pwsh", name)
+			}
+			secondAccountMade(t, name, s)
+		case strings.HasPrefix(s, "name: delete the second account\n"):
+			deleted = i
+			if !strings.Contains(s, "\n        if: always() && runner.os == 'Windows'\n        shell: pwsh\n") {
+				t.Errorf("%s: its step that deletes the second account is not on Windows alone, in pwsh, "+
+					"whatever the tests did", name)
+			}
+			secondAccountDeleted(t, name, s)
+		case strings.Contains(s, run):
+			tested = i
+		}
+		if strings.Contains(s, "TESTENV_OTHER_ACCOUNT_PASSWORD") && i != made && i != deleted {
+			t.Errorf("%s: a step but the two of the second account names its password's variable:\n%s", name, s)
+		}
+	}
+	if made < 0 || tested < 0 || deleted < 0 || made >= tested || tested >= deleted {
+		t.Errorf("%s: the second account's steps are at %d and %d, and the tests' at %d: want it made before the tests and deleted after them", name, made, deleted, tested)
+	}
+}
+
+// secondAccountByGoLib holds test.yml, whose tests run in go-lib.yml, to the second account by
+// go-lib's prepare and cleanup: the ci job hands it .github/ci/prepare.sh and
+// .github/ci/cleanup.sh, each of which runs second-account.ps1 on Windows alone, make and delete;
+// the script makes and deletes it as a workflow's steps do, and nothing but its make and its
+// delete's blanking names the password or its variable.
+func secondAccountByGoLib(t *testing.T, text string) {
+	t.Helper()
+	ci := ciJobs(t)["ci"]
+	for _, want := range []string{"      prepare: .github/ci/prepare.sh\n", "      cleanup: .github/ci/cleanup.sh\n"} {
+		if !strings.Contains(ci, want) {
+			t.Errorf("test.yml's ci job does not hand go-lib %q", strings.TrimSpace(want))
+		}
+	}
+	for _, s := range []struct{ file, do string }{{"prepare.sh", "make"}, {"cleanup.sh", "delete"}} {
+		raw, err := os.ReadFile(filepath.Join(".github", "ci", s.file))
 		if err != nil {
 			t.Fatal(err)
 		}
-		src.Write(raw)
+		script := strings.ReplaceAll(string(raw), "\r\n", "\n")
+		want := "\nif [ \"$RUNNER_OS\" = Windows ]; then\n" +
+			"  pwsh -NoProfile -NonInteractive -File .github/ci/second-account.ps1 " + s.do + "\nfi\n"
+		if n := strings.Count(script, want); n != 1 {
+			t.Errorf(".github/ci/%s holds %q %d times, and wants it once", s.file, want, n)
+		}
+		if strings.Contains(script, "TESTENV_OTHER_ACCOUNT_PASSWORD") || strings.Contains(script, "$pw") {
+			t.Errorf(".github/ci/%s names the second account's password", s.file)
+		}
 	}
-	for _, name := range names {
-		decl := regexp.MustCompile(`(?m)^func ` + regexp.QuoteMeta(name) + `\(t \*testing\.T\) \{$`)
-		if n := len(decl.FindAllString(src.String(), -1)); n != 1 {
-			t.Errorf("listen's test files declare func %s %d times, and want once", name, n)
+	if strings.Contains(text, "TESTENV_OTHER_ACCOUNT_PASSWORD") || strings.Contains(text, "$pw") {
+		t.Error("test.yml names the second account's password")
+	}
+	raw, err := os.ReadFile(filepath.Join(".github", "ci", "second-account.ps1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, rest, ok := strings.Cut(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\nif ($Do -eq 'make') {\n")
+	made, deleted, ok2 := strings.Cut(rest, "\n  exit 0\n}\n")
+	if !ok || !ok2 {
+		t.Fatal("second-account.ps1 has no make block that ends in exit 0, before its delete")
+	}
+	if !strings.Contains(head, "\n  [ValidateSet('make', 'delete')]\n") || strings.Contains(head, "TESTENV_OTHER_ACCOUNT_PASSWORD") {
+		t.Errorf("second-account.ps1 takes another word than make or delete, or names the password's variable before its make:\n%s", head)
+	}
+	secondAccountMade(t, "second-account.ps1", made)
+	secondAccountDeleted(t, "second-account.ps1", deleted)
+}
+
+// TestTheTestWorkflowRunsOnEveryRunnerTheREADMECallsTested holds test.yml's systems: every run, a
+// pull request's as well as one by hand, tests on Linux and Windows on amd64 and arm64, ci's
+// os-pr, and on macOS, go-lib.yml's macos setting at its default, always, which ci leaves alone.
+// go-lib runs every job to its end whatever another job does. A pull request lands on that run,
+// since the pre-push hook runs the leak tier alone.
+//
+// What it costs when this fails: the README calls a system tested that no job tests, or a pull
+// request lands with no run on a system the README names.
+func TestTheTestWorkflowRunsOnEveryRunnerTheREADMECallsTested(t *testing.T) {
+	t.Parallel()
+	ci := ciJobs(t)["ci"]
+	const want = `      os-pr: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]'` + "\n"
+	if !strings.Contains(ci, want) {
+		t.Errorf("test.yml: its ci job's os-pr is not %q:\n%s", strings.TrimSpace(want), ci)
+	}
+	if strings.Contains(ci, "\n      macos:") {
+		t.Errorf("test.yml: its ci job sets go-lib's macos, whose default, always, tests on macOS in every run:\n%s", ci)
+	}
+}
+
+// goLibPin is test.yml's one call of birdtable/ci's go-lib workflow, pinned by a full commit sha
+// of ci's main, which the comment on its line names.
+var goLibPin = regexp.MustCompile(`(?m)^    uses: birdtable/ci/\.github/workflows/go-lib\.yml@([0-9a-f]{40}) # main$`)
+
+// lintNewFromRev is .golangci.yml's new-from-rev, the commit the lint member reports from, which
+// go-lib's lint-new-from-rev must equal.
+func lintNewFromRev(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(".golangci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^  new-from-rev: ([0-9a-f]{40})\r?$`).FindStringSubmatch(string(raw))
+	if m == nil {
+		t.Fatal(".golangci.yml holds no new-from-rev of a full commit sha")
+	}
+	return m[1]
+}
+
+// TestTheTestWorkflowCallsGoLibAtOneCommitOfMain holds test.yml's ci job to one call of
+// birdtable/ci's go-lib workflow, at a full commit sha of ci's main, after scope and only where
+// scope found code, with the settings go-socket needs: every package (select off), the race
+// detector, prepare.sh and cleanup.sh, and api and gragas off, since the checks job's api member
+// and the gragas job hold both, and lint from .golangci.yml's new-from-rev, as the lint member
+// does. go-lib.yml's own rules hold the rest, so the call adds no secret, permission, cache or
+// concurrency of its own; it names no task, run or count, so go-lib runs every test of every
+// package, skipping none. verdict reads the call through birdtable/ci's verdict action at the same
+// commit, and needs every job of the file.
+//
+// What it costs when this fails: CI runs whatever a branch of birdtable/ci holds that day, a
+// verdict reads another version of go-lib than the call, the call hands go-lib a secret or a
+// token that writes, go-lib's lint reads the findings older than the baseline as red, a job of the
+// file is not in the verdict, or CI skips a test.
+func TestTheTestWorkflowCallsGoLibAtOneCommitOfMain(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	pins := goLibPin.FindAllStringSubmatch(text, -1)
+	if len(pins) != 1 {
+		t.Fatalf("test.yml calls go-lib.yml at a commit of ci's main %d times, and wants once (/%s/)", len(pins), goLibPin)
+	}
+	sha := pins[0][1]
+	jobs := ciJobs(t)
+	ci := jobs["ci"]
+	head := "    needs: scope\n    if: ${{ needs.scope.outputs.code == 'true' }}\n" +
+		"    uses: birdtable/ci/.github/workflows/go-lib.yml@" + sha + "\n    with:\n"
+	if !strings.HasPrefix(ci, head) {
+		t.Errorf("test.yml's ci job does not start %q:\n%s", head, ci)
+	}
+	for _, row := range []string{
+		"select: 'off'", "race: legs", "prepare: .github/ci/prepare.sh",
+		"cleanup: .github/ci/cleanup.sh", "api: false", "gragas: 'off'", "draft: full",
+		"lint-new-from-rev: " + lintNewFromRev(t),
+	} {
+		if !strings.Contains(ci, "\n      "+row+"\n") {
+			t.Errorf("test.yml's ci job does not hand go-lib %q:\n%s", row, ci)
+		}
+	}
+	for _, bad := range []string{"secrets", "permissions:", "cache:", "concurrency:", "task:", "run:", "count:", "steps:"} {
+		if strings.Contains(ci, bad) {
+			t.Errorf("test.yml's ci job names %q, which go-lib.yml's own rules hold:\n%s", bad, ci)
+		}
+	}
+	if !hasLine(jobs["checks"], "run: go tool -modfile=tools/task.mod task --force api") ||
+		!hasLine(jobs["gragas"], `GRAGAS_BASE_REF=origin/main "$gragas" check || code=$?`) {
+		t.Error("test.yml's checks job runs no api member, or its gragas job no gragas check, which go-lib's are off for")
+	}
+	if n := strings.Count(text, "      - uses: birdtable/ci/actions/verdict@"+sha+" # main\n"); n != 1 {
+		t.Errorf("test.yml uses birdtable/ci's verdict action at go-lib's commit %s %d times, and wants once", sha, n)
+	}
+	verdict := jobs["verdict"]
+	needs := []string{"scope", "ci", "checks", "gragas"}
+	if !strings.HasPrefix(verdict, "    if: ${{ always() }}\n    needs: ["+strings.Join(needs, ", ")+"]\n") ||
+		!strings.Contains(verdict, `${{ needs.scope.outputs.code == 'false' && '["ci","checks","gragas"]' || '[]' }}`) {
+		t.Errorf("test.yml's verdict does not run always, need %q, and let a skip of ci, checks and gragas pass only where scope found no code:\n%s", needs, verdict)
+	}
+	for name := range jobs {
+		if name != "verdict" && !slices.Contains(needs, name) {
+			t.Errorf("test.yml's job %s is not among verdict's needs", name)
 		}
 	}
 }
