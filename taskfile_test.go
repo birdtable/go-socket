@@ -1413,7 +1413,9 @@ func TestTheAPIGateRunsInCIAndRelease(t *testing.T) {
 // TestCIRunsOnAllThreeSystemsForAPullRequest holds .github/workflows/test.yml to one os matrix of
 // Linux, Windows and macOS with no switch on the event: a pull request lands on a green run of all
 // three, and the pre-push hook runs no test of its own. workflows_test.go holds the matrix's
-// runners, by the README's Platforms.
+// runners, by the README's Platforms. The scope job alone reads the event: a pull request that
+// changes only the changelog runs no other job, and a dispatch, which has no pull request's diff,
+// runs every job.
 //
 // What it costs when this fails: a pull request lands with no run on macOS, or on a run of the
 // push alone, where nothing but the leak tier ran before it.
@@ -1432,9 +1434,18 @@ func TestCIRunsOnAllThreeSystemsForAPullRequest(t *testing.T) {
 			t.Errorf("test.yml's os matrix does not hold %s", runner)
 		}
 	}
-	for line := range strings.Lines(file) {
-		if code, _, _ := strings.Cut(line, "#"); strings.Contains(code, "github.event_name") {
-			t.Errorf("test.yml switches on the event: %s", strings.TrimSpace(line))
+	head, _, _ := strings.Cut(file, "\njobs:\n")
+	texts := map[string]string{"its head": head}
+	for name, job := range ciJobs(t) {
+		if name != "scope" {
+			texts["its job "+name] = job
+		}
+	}
+	for where, text := range texts {
+		for line := range strings.Lines(text) {
+			if code, _, _ := strings.Cut(line, "#"); strings.Contains(code, "github.event_name") {
+				t.Errorf("test.yml switches on the event in %s: %s", where, strings.TrimSpace(line))
+			}
 		}
 	}
 }
@@ -1471,8 +1482,9 @@ func ciJobs(t *testing.T) map[string]string {
 }
 
 // TestCIRunsTheTestsAloneInOneMacOSJob holds test.yml to one job that names macOS, whose steps are
-// the checkout, Go, the module download, go test with -race and its counts, and nothing else but
-// the two steps of Windows's second account, each on Windows alone:
+// the checkout, Go through setup-go-lib, the module download, go test with -race and its counts,
+// and setup-go-lib's save of the cache, and nothing else but the two steps of Windows's second
+// account, each on Windows alone:
 // birdtable's org has a few macOS runners at once, shared by every repository, and only the
 // tests need a Mac. The checks job reads darwin's build by GOOS on Linux.
 //
@@ -1496,7 +1508,8 @@ func TestCIRunsTheTestsAloneInOneMacOSJob(t *testing.T) {
 	}
 	allowed := []string{
 		"      - uses: actions/checkout@",
-		"      - uses: actions/setup-go@",
+		"      - uses: birdtable/.github/.github/actions/setup-go-lib@",
+		"      - uses: birdtable/.github/.github/actions/setup-go-lib/save@",
 		"      - name: go mod download\n",
 		"      - name: go test\n",
 		"      - name: test counts\n",
@@ -1547,12 +1560,15 @@ func TestCICancelsTheRunANewerPushSupersedes(t *testing.T) {
 	}
 }
 
-// TestCILinesAreUnder100Characters holds every line of test.yml under 100 characters.
+// TestCILinesAreUnder100Characters holds every line of test.yml under 100 characters, but a step
+// that is a uses: line alone, an action at its full commit sha, which YAML can't break and the
+// sha alone makes long.
 //
 // What it costs when this fails: a step's shell is read in a side-scrolled view, where a review
 // misses what the end of a line does.
 func TestCILinesAreUnder100Characters(t *testing.T) {
 	t.Parallel()
+	pinnedUses := regexp.MustCompile(`^      - uses: [A-Za-z0-9./_-]+@[0-9a-f]{40}$`)
 	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -1560,6 +1576,9 @@ func TestCILinesAreUnder100Characters(t *testing.T) {
 	n := 0
 	for line := range strings.Lines(string(raw)) {
 		n++
+		if pinnedUses.MatchString(strings.TrimRight(line, "\r\n")) {
+			continue
+		}
 		if w := len([]rune(strings.TrimRight(line, "\r\n"))); w >= 100 {
 			t.Errorf("test.yml:%d is %d characters, and wants under 100", n, w)
 		}
