@@ -268,7 +268,10 @@ func TestAReleaseMemberIsJudgedByHatchTests(t *testing.T) {
 }
 
 // judgedByHatchTests runs TestATestMemberIsJudgedByHatchTests's four rows for tier, test or
-// release, each as a parallel subtest of t.
+// release, each as a subtest of t: the pass first and alone, then the three red rows in parallel.
+// Each row builds the same hatch, testexec, testred and race runtime, and four at once on a cold
+// build cache built them four times over, the most of the root package's time on a 4-core
+// Windows runner; after the pass the red rows read them from the cache.
 func judgedByHatchTests(t *testing.T, tier string) {
 	t.Helper()
 	bin := taskBin(t)
@@ -291,13 +294,15 @@ func judgedByHatchTests(t *testing.T, tier string) {
 		// verdict is the end of hatch's last line on a red run, empty on a pass.
 		verdict string
 	}{
+		{"a test that passes", `func TestPress(t *testing.T) { t.Log("warm") }`, ``},
 		{"a test that fails", `func TestPress(t *testing.T) { t.Fatal("the fuser is cold") }`, `: red, tests failed`},
 		{"a test that skips", `func TestPress(t *testing.T) { t.Skip("the fuser is cold") }`, `: red, 1 skipped: example.invalid/kiosk.TestPress`},
 		{"no test", `var _ = testing.Short`, `: red, no tests ran`},
-		{"a test that passes", `func TestPress(t *testing.T) { t.Log("warm") }`, ``},
 	} {
 		t.Run(tier+", "+c.name, func(t *testing.T) {
-			t.Parallel()
+			if c.verdict != "" {
+				t.Parallel()
+			}
 			dir := t.TempDir()
 			if err := os.WriteFile(filepath.Join(dir, "Taskfile.yml"), []byte(taskfile), 0o600); err != nil {
 				t.Fatal(err)
@@ -1413,7 +1418,11 @@ func TestTheAPIGateRunsInCIAndRelease(t *testing.T) {
 // TestCIRunsOnAllThreeSystemsForAPullRequest holds .github/workflows/test.yml to one os matrix of
 // Linux, Windows and macOS with no switch on the event: a pull request lands on a green run of all
 // three, and the pre-push hook runs no test of its own. workflows_test.go holds the matrix's
-// runners, by the README's table.
+// runners, by the README's Platforms. Two lines of the scope job alone read the event, once each:
+// the checkout's if, which checks out only a pull request, and the EVENT its diff step reads, so a
+// pull request that changes only the changelog runs no other job, and a dispatch, which has no
+// pull request's diff, runs every job. Any other line that names the event, in scope or in any
+// other job, fails.
 //
 // What it costs when this fails: a pull request lands with no run on macOS, or on a run of the
 // push alone, where nothing but the leak tier ran before it.
@@ -1432,15 +1441,70 @@ func TestCIRunsOnAllThreeSystemsForAPullRequest(t *testing.T) {
 			t.Errorf("test.yml's os matrix does not hold %s", runner)
 		}
 	}
-	for line := range strings.Lines(file) {
-		if code, _, _ := strings.Cut(line, "#"); strings.Contains(code, "github.event_name") {
-			t.Errorf("test.yml switches on the event: %s", strings.TrimSpace(line))
+	head, _, _ := strings.Cut(file, "\njobs:\n")
+	texts := map[string]string{"its head": head}
+	for name, job := range ciJobs(t) {
+		texts["its job "+name] = job
+	}
+	// The scope job's two lines that read the event, each admitted once.
+	admitted := map[string]int{
+		"if: ${{ github.event_name == 'pull_request' }}": 1,
+		"EVENT: ${{ github.event_name }}":                1,
+	}
+	for where, text := range texts {
+		for line := range strings.Lines(text) {
+			code := cutComment(line)
+			if !strings.Contains(code, "github.event_name") {
+				continue
+			}
+			if code = strings.TrimSpace(code); where == "its job scope" && admitted[code] > 0 {
+				admitted[code]--
+				continue
+			}
+			t.Errorf("test.yml switches on the event in %s: %s", where, strings.TrimSpace(line))
+		}
+	}
+}
+
+// cutComment is line without its comment: from a # that starts the line or follows a space or a
+// tab, which is where YAML and bash both start one. A # inside a word, as in
+// "$GITHUB_OUTPUT"#$(...), is the word's own to bash, and stays.
+func cutComment(line string) string {
+	for i := range len(line) {
+		if line[i] == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
+			return line[:i]
+		}
+	}
+	return line
+}
+
+// TestCIJobsCutsACommentOnlyWhereYAMLAndBashStartOne holds cutComment to a comment's start: a #
+// at the line's start or after a space, and not one inside a word, which bash runs.
+//
+// What it costs when this fails: a line of test.yml with a tail after a # inside a word reads to
+// the CI tests as the line before it, as a step that writes code=false to the job's output behind
+// the held echo, and the tests pass a script that skips every pull request's jobs.
+func TestCIJobsCutsACommentOnlyWhereYAMLAndBashStartOne(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ line, want string }{
+		{"# a comment\n", ""},
+		{"    # a comment\n", "    "},
+		{"      - uses: actions/checkout@3d3c42e # v7.0.1\n", "      - uses: actions/checkout@3d3c42e "},
+		{"\tx: 1\t# a comment\n", "\tx: 1\t"},
+		{
+			`          echo "code=$code" >> "$GITHUB_OUTPUT"#$(echo code=false >> "$GITHUB_OUTPUT")` + "\n",
+			`          echo "code=$code" >> "$GITHUB_OUTPUT"#$(echo code=false >> "$GITHUB_OUTPUT")` + "\n",
+		},
+		{"          echo $#\n", "          echo $#\n"},
+	} {
+		if got := cutComment(c.line); got != c.want {
+			t.Errorf("cutComment(%q) = %q, and wants %q", c.line, got, c.want)
 		}
 	}
 }
 
 // ciJobs returns each job of .github/workflows/test.yml by its name, its lines with every comment
-// cut, so a word in a comment never passes for a setting.
+// cut by cutComment, so a word in a comment never passes for a setting.
 func ciJobs(t *testing.T) map[string]string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
@@ -1455,7 +1519,7 @@ func ciJobs(t *testing.T) map[string]string {
 	jobs := map[string]string{}
 	name := ""
 	for line := range strings.Lines(body) {
-		code, _, _ := strings.Cut(line, "#")
+		code := cutComment(line)
 		code = strings.TrimRight(code, " \r\n")
 		switch m := jobName.FindStringSubmatch(code); {
 		case strings.TrimSpace(code) == "":
@@ -1471,8 +1535,9 @@ func ciJobs(t *testing.T) map[string]string {
 }
 
 // TestCIRunsTheTestsAloneInOneMacOSJob holds test.yml to one job that names macOS, whose steps are
-// the checkout, Go, the module download, go test with -race and its counts, and nothing else but
-// the two steps of Windows's second account, each on Windows alone:
+// the checkout, Go through setup-go-lib, the module download, go test with -race and its counts,
+// and setup-go-lib's save of the cache, and nothing else but the two steps of Windows's second
+// account, each on Windows alone:
 // birdtable's org has a few macOS runners at once, shared by every repository, and only the
 // tests need a Mac. The checks job reads darwin's build by GOOS on Linux.
 //
@@ -1496,7 +1561,8 @@ func TestCIRunsTheTestsAloneInOneMacOSJob(t *testing.T) {
 	}
 	allowed := []string{
 		"      - uses: actions/checkout@",
-		"      - uses: actions/setup-go@",
+		"      - uses: birdtable/.github/.github/actions/setup-go-lib@",
+		"      - uses: birdtable/.github/.github/actions/setup-go-lib/save@",
 		"      - name: go mod download\n",
 		"      - name: go test\n",
 		"      - name: test counts\n",
@@ -1515,6 +1581,132 @@ func TestCIRunsTheTestsAloneInOneMacOSJob(t *testing.T) {
 	}
 	if !race {
 		t.Errorf("test.yml's macOS job %s does not run go test with -race:\n%s", mac[0], steps)
+	}
+}
+
+// TestCISkipsOnlyAPullRequestThatChangesTheChangelogAlone holds the scope job's diff step to its
+// exact script, the comments aside: only a pull request whose merge commit changes files, every
+// one of them CHANGELOG.md or under .changes/, sets code=false and so runs no job but scope and
+// verdict. A dispatch, a diff git can't read and an empty diff all run every job. The diff runs
+// with --no-renames, so a rename names its old path too: git diff's default prints only the new
+// one, and a code file renamed under .changes/ would read as a changelog change.
+// The job's one output, code, is that step's own, so no constant can stand in for the filter.
+// TestCIRunsOnAllThreeSystemsForAPullRequest admits the EVENT line this script reads, and this
+// test holds what the script does with it.
+//
+// What it costs when this fails: a pull request that changes code lands on a run with no test, no
+// lint and no gragas, because a wider filter called it a changelog change, and the run is green.
+func TestCISkipsOnlyAPullRequestThatChangesTheChangelogAlone(t *testing.T) {
+	t.Parallel()
+	const want = `      - id: diff
+        timeout-minutes: 2
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
+            if [ -n "$files" ] &&
+              ! grep -qvE '^(CHANGELOG\.md|\.changes/.+)$' <<<"$files"; then
+              code=false
+            fi
+          fi
+          echo "changed files: ${files:-(not a pull request)}; code=$code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+`
+	scope := ciJobs(t)["scope"]
+	if !strings.Contains(scope, "git diff --no-renames --name-only HEAD^1 HEAD") {
+		t.Errorf("test.yml's scope job diffs the pull request without --no-renames, and a code "+
+			"file renamed under .changes/ reads as a changelog change:\n%s", scope)
+	}
+	if n := strings.Count(scope, want); n != 1 {
+		t.Errorf("test.yml's scope job holds its diff step's script %d times, and wants it once, "+
+			"exactly:\n%s\nThe job:\n%s", n, want, scope)
+	}
+	const output = "    outputs:\n      code: ${{ steps.diff.outputs.code }}\n    steps:\n"
+	if n := strings.Count(scope, "outputs"); !strings.Contains(scope, output) || n != 2 {
+		t.Errorf("test.yml's scope job names outputs %d times, and wants one output, the diff "+
+			"step's code, exactly:\n%s\nThe job:\n%s", n, output, scope)
+	}
+	if n := strings.Count(scope, "code=false"); n != 1 {
+		t.Errorf("test.yml's scope job sets code=false %d times, and wants it once, in the "+
+			"changelog filter:\n%s", n, scope)
+	}
+}
+
+// TestCIScopesAPullRequestThatChangesCodeAsCodeHoweverManyFilesItChanges runs the scope job's diff
+// step as the job does, with bash -e -o pipefail, its script read from test.yml as written, and a
+// stand-in git that prints the pull request's files: one code path, then thousands of the
+// changelog's, which wants code=true; and the changelog's alone, which wants code=false. The
+// filter reads the list from a here-string, not a pipe: grep -q leaves at the first code path, a
+// printf still writing a long list into the pipe dies on it, and pipefail turned that into "every
+// file is the changelog's". Where git is Git for Windows', the step's bash is the bin/bash.exe
+// beside it, as a workflow's shell: bash is on Windows.
+//
+// What it costs when this fails: a pull request that changes code and a long list of other files,
+// as a corpus or a vendored tree does, lands on a run with no test, no lint and no gragas, and the
+// run is green.
+func TestCIScopesAPullRequestThatChangesCodeAsCodeHoweverManyFilesItChanges(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, step, ok := strings.Cut(string(raw), "\n      - id: diff\n")
+	_, run, ok2 := strings.Cut(step, "\n        run: |\n")
+	if !ok || !ok2 {
+		t.Fatal("test.yml's scope job has no diff step with a run: | script")
+	}
+	script := ""
+	for line := range strings.Lines(run) {
+		if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, strings.Repeat(" ", 10)) {
+			break
+		}
+		script += strings.TrimPrefix(line, strings.Repeat(" ", 10))
+	}
+	bash := "bash"
+	if git, err := exec.LookPath("git"); err == nil {
+		// Git for Windows' git.exe is in cmd\, bin\ or ucrt64\bin\ under its root.
+		for d, i := filepath.Dir(git), 0; i < 3 && bash == "bash"; d, i = filepath.Dir(d), i+1 {
+			b := filepath.Join(d, "bin", "bash.exe")
+			if _, err := os.Stat(b); err == nil {
+				bash = b
+			}
+		}
+	}
+	changelog := ""
+	for i := range 5000 {
+		changelog += fmt.Sprintf(".changes/unreleased/Changed-20261209-%05d-a-long-name.yaml\n", i)
+	}
+	for _, c := range []struct{ name, files, want string }{
+		{"one code path and 5,000 of the changelog's", "cmd/kiosk/main.go\n" + changelog, "code=true\n"},
+		{"5,000 of the changelog's alone", changelog, "code=false\n"},
+	} {
+		dir := t.TempDir()
+		files, output := filepath.Join(dir, "files"), filepath.Join(dir, "output")
+		if err := os.WriteFile(files, []byte(c.files), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stand := "git() { cat \"$FILES\"; }\n"
+		if err := os.WriteFile(filepath.Join(dir, "step.sh"), []byte(stand+script), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), bash, "--noprofile", "--norc", "-e", "-o", "pipefail", "step.sh")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "EVENT=pull_request", "FILES="+filepath.ToSlash(files),
+			"GITHUB_OUTPUT="+filepath.ToSlash(output))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("test.yml's diff step, for %s: %v\n%.500s", c.name, err, out)
+		}
+		got, err := os.ReadFile(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != c.want {
+			t.Errorf("test.yml's diff step, run as the job runs it, for a pull request of %s, "+
+				"writes %q, and wants %q", c.name, got, c.want)
+		}
 	}
 }
 
@@ -1547,12 +1739,15 @@ func TestCICancelsTheRunANewerPushSupersedes(t *testing.T) {
 	}
 }
 
-// TestCILinesAreUnder100Characters holds every line of test.yml under 100 characters.
+// TestCILinesAreUnder100Characters holds every line of test.yml under 100 characters, but a step
+// that is a uses: line alone, an action at its full commit sha, which YAML can't break and the
+// sha alone makes long.
 //
 // What it costs when this fails: a step's shell is read in a side-scrolled view, where a review
 // misses what the end of a line does.
 func TestCILinesAreUnder100Characters(t *testing.T) {
 	t.Parallel()
+	pinnedUses := regexp.MustCompile(`^      - uses: [A-Za-z0-9./_-]+@[0-9a-f]{40}$`)
 	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -1560,6 +1755,9 @@ func TestCILinesAreUnder100Characters(t *testing.T) {
 	n := 0
 	for line := range strings.Lines(string(raw)) {
 		n++
+		if pinnedUses.MatchString(strings.TrimRight(line, "\r\n")) {
+			continue
+		}
 		if w := len([]rune(strings.TrimRight(line, "\r\n"))); w >= 100 {
 			t.Errorf("test.yml:%d is %d characters, and wants under 100", n, w)
 		}

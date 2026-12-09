@@ -1,7 +1,8 @@
 # Runs the tests on GitHub's hosted runners, on Linux and Windows on amd64 and arm64 and on macOS,
-# and every other check on Linux, for every pull request, every v tag and by hand: a pull request
-# lands on a green run of a head up to date with main, so main's tree is that head's and a landing
-# runs nothing again; the pre-push hook runs the leak tier alone.
+# and every other check on Linux, for every pull request and by hand: a pull request lands on a
+# green run of a head up to date with main, so main's tree is that head's and a landing runs
+# nothing again; a tag push runs nothing, as the release tier proves the tagged tree; the
+# pre-push hook runs the leak tier alone.
 #
 # macOS runs the tests alone, one job: birdtable's org shares a few macOS runners at once, and
 # only the tests need a Mac. The checks job runs fmt, the Taskfile lint, tidy, the build and
@@ -11,8 +12,11 @@
 #
 # A newer run of one ref cancels the one still going, and so frees its macOS runner. It holds no
 # secret, and its token reads the repository's contents alone. Every module is fetched through
-# the public Go module proxy alone, as a program that imports go-socket fetches them, and nothing
-# is kept in the Actions cache; govulncheck reads the Go vulnerability database as well. go-socket
+# the public Go module proxy alone, as a program that imports go-socket fetches them; govulncheck
+# reads the Go vulnerability database as well. Each job sets Go up through birdtable/.github's
+# setup-go-lib, at a pinned commit: every run reads the module and build cache it keeps, and only
+# a dispatch of this workflow on main, at main's own commit, saves it, in the step that ends each
+# job, so no pull request's run can put anything in what main's runs read. go-socket
 # is one module, at the root; the modules under tools/ pin the developer tools and no program
 # imports them. On Windows the job makes a local account of its own, with a password made in the
 # job and masked, for peer's tests of a second account, and deletes it after go test on every
@@ -43,11 +47,13 @@ env:
   GOPROXY: https://proxy.golang.org
 
 jobs:
-  # A pull request that changes only the changelog (CHANGELOG.md, .changes/) runs no other job, and verdict passes it:
-  # text can't break a build, and the release tier proves the tagged tree on every system. Anything else runs every job.
+  # A pull request that changes only the changelog (CHANGELOG.md, .changes/) runs no other job,
+  # and verdict passes it: text can't break a build, and the release tier proves the tagged tree
+  # on every system. Anything else runs every job. The one switch on the event in this workflow:
+  # a dispatch has no pull request's diff, so it runs every job.
   scope:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 180
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
@@ -64,9 +70,12 @@ jobs:
         run: |
           code=true
           if [ "$EVENT" = pull_request ]; then
-            # The pull request's merge commit against its first parent, main: exactly what the pull request changes.
-            files=$(git diff --name-only HEAD^1 HEAD) || files=
-            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(CHANGELOG\.md|\.changes/.+)$'; then
+            # The pull request's merge commit against its first parent, main: exactly what the
+            # pull request changes. --no-renames names both sides of a rename, so a code file
+            # moved under .changes/ still counts as code.
+            files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
+            if [ -n "$files" ] &&
+              ! grep -qvE '^(CHANGELOG\.md|\.changes/.+)$' <<<"$files"; then
               code=false
             fi
           fi
@@ -95,10 +104,9 @@ jobs:
           # Every commit and tag: internal/contract's test finds the last tag with git describe,
           # and a one-commit clone holds none, so it would compare against nothing.
           fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      # Go from go.mod, and the module and build cache, which main's dispatch alone saves (the
+      # save step that ends this job); every other run reads it.
+      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
       # Fetches every module go.mod names, for every system: one test builds for each with no
       # proxy.
       - name: go mod download
@@ -360,6 +368,8 @@ jobs:
             red=1
           fi
           exit "$red"
+      # Saves the cache only on main's dispatch at its own commit; any other run reads it alone.
+      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
 
   # Every check but the tests, on Linux alone. Each after tidy is a tier's own member, run through
   # the pinned go-task as the tiers run it, so CI and the local tiers hold the same checks, and
@@ -385,10 +395,9 @@ jobs:
           # Every commit and tag: api compares against the last tag, and secrets scans every
           # commit.
           fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      # Go from go.mod, and the module and build cache, which main's dispatch alone saves (the
+      # save step that ends this job); every other run reads it.
+      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
       - name: go mod download
         timeout-minutes: 30
         run: go mod download
@@ -435,6 +444,8 @@ jobs:
         timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: go tool -modfile=tools/task.mod task --force secrets
+      # Saves the cache only on main's dispatch at its own commit; any other run reads it alone.
+      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
 
   # gragas: golangci-lint with .golangci.yml, gragas's preset, on linux, darwin and windows by
   # GOOS with each linter's count, then gragas check against the rulebook .gragas/pin.yaml pins,
@@ -454,10 +465,9 @@ jobs:
           # gragas check reads main's history for what the change adds.
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      # Go from go.mod, and the module and build cache, which main's dispatch alone saves (the
+      # save step that ends this job); every other run reads it.
+      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
       - name: lint, linux, darwin and windows
         id: lint
         timeout-minutes: 30
@@ -509,14 +519,16 @@ jobs:
           RED: ${{ steps.lint.outputs.red }}
         run: |
           if [ "$RED" != 0 ]; then echo "the lint found what it lists above"; exit 1; fi
+      # Saves the cache only on main's dispatch at its own commit; any other run reads it alone.
+      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
 
-  # The one check of this workflow that main's rules require, beside public-text. Red unless every job is green, or
-  # unless the pull request changes only the changelog and scope skipped the rest.
+  # The one check of this workflow that main's rules require, beside public-text. Red unless every
+  # job is green, or unless the pull request changes only the changelog and scope skipped the rest.
   verdict:
     if: ${{ always() }}
     needs: [scope, test, checks, gragas]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 180
     steps:
       - name: every job of the run is green
         timeout-minutes: 5

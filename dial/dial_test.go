@@ -258,7 +258,8 @@ func TestClientRefusesANilCheckByName(t *testing.T) {
 
 // A check given to Client is called with each new connection before a request is sent on it, and
 // one that fails closes the connection, as the server reads its end, and fails the GET with its
-// error, inside the *url.Error.
+// error, inside the *url.Error. The check refuses only once the server has accepted the
+// connection, so the server holds the connection the check closes.
 //
 // What it costs when this fails: a program cannot refuse a listener at its address that is not its
 // service's, as another account's pipe made first, and sends its requests to whoever made it; or
@@ -268,9 +269,12 @@ func TestAGetThroughClientFailsWithItsChecksError(t *testing.T) {
 	addr := fresh(t)
 	l := serve(t, addr)
 	t.Cleanup(func() { _ = l.Close() })
+	guard := soon(t)
+	accepted := make(chan struct{})
 	ended := make(chan error, 1)
 	go func() {
 		c, err := l.Accept()
+		close(accepted)
 		if err == nil {
 			_, err = c.Read(make([]byte, 1))
 			_ = c.Close()
@@ -284,13 +288,17 @@ func TestAGetThroughClientFailsWithItsChecksError(t *testing.T) {
 		if c == nil {
 			return errors.New("no connection to check")
 		}
+		select {
+		case <-accepted:
+		case <-guard.Done():
+			return errors.New("the server accepted no connection before the test's guard ended")
+		}
 		return refuse
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.CloseIdleConnections()
-	guard := soon(t)
 	req, err := http.NewRequestWithContext(guard, http.MethodGet, "http://local/", nil)
 	if err != nil {
 		t.Fatal(err)

@@ -1106,12 +1106,4 @@ linters:
         linters: [forbidigo]
         text: "security \\(peer-identity\\): no DLL loaded or proc taken from one"
         source: "^var createProcessWithLogon = windows\\.NewLazySystemDLL\\(\"advapi32\\.dll\"\\)\\.NewProc\\(\"CreateProcessWithLogonW\"\\) //nolint:gochecknoglobals // arch\\.ports\\.12: a proc is loaded once, as x/sys keeps its own$"
-      # arch.ports.24: a file still on syscall, which the preset's
-      # no-os-packages comment spares by path. The second account's dial test
-      # came after new-from-rev's commit and asserts ERROR_ACCESS_DENIED
-      # through syscall. Ticket 238, tracked outside this repository, takes it
-      # off syscall after v0.9.1 and removes this row.
-      - path: ^peer/secondaccount_dial_windows_test\.go$
-        linters: [depguard]
-        text: "import 'syscall' is not allowed from list 'no-os-packages'"
 # slot overrides end
