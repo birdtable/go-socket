@@ -97,7 +97,8 @@ jobs:
   # go test on each system, and nothing else: the one job that needs the system it tests, every
   # system on every run. select off tests every package; race legs runs each system's one test
   # job under -race, but on windows/arm64, where Go has no race detector. api and gragas are off:
-  # the checks job's api member holds the API, and the gragas job is red on a finding.
+  # the checks job's api member holds the API, and the gragas job is red on a finding. go-lib's
+  # golangci-lint reports from .golangci.yml's new-from-rev, as the lint member does.
   ci:
     needs: scope
     if: ${{ needs.scope.outputs.code == 'true' }}
@@ -111,6 +112,7 @@ jobs:
       api: false
       gragas: 'off'
       draft: full
+      lint-new-from-rev: 17b7ede556bae1a295430fc0e11e93fe442d5b87
 
   # Every check but the tests, on Linux alone. Each after tidy is a tier's own member, run through
   # the pinned go-task as the tiers run it, so CI and the local tiers hold the same checks, and

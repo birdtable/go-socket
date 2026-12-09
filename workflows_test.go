@@ -441,18 +441,35 @@ func TestTheTestWorkflowRunsOnEveryRunnerTheREADMECallsTested(t *testing.T) {
 // of ci's main, which the comment on its line names.
 var goLibPin = regexp.MustCompile(`(?m)^    uses: birdtable/ci/\.github/workflows/go-lib\.yml@([0-9a-f]{40}) # main$`)
 
+// lintNewFromRev is .golangci.yml's new-from-rev, the commit the lint member reports from, which
+// go-lib's lint-new-from-rev must equal.
+func lintNewFromRev(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(".golangci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^  new-from-rev: ([0-9a-f]{40})\r?$`).FindStringSubmatch(string(raw))
+	if m == nil {
+		t.Fatal(".golangci.yml holds no new-from-rev of a full commit sha")
+	}
+	return m[1]
+}
+
 // TestTheTestWorkflowCallsGoLibAtOneCommitOfMain holds test.yml's ci job to one call of
 // birdtable/ci's go-lib workflow, at a full commit sha of ci's main, after scope and only where
 // scope found code, with the settings go-socket needs: every package (select off), the race
 // detector, prepare.sh and cleanup.sh, and api and gragas off, since the checks job's api member
-// and the gragas job hold both. go-lib.yml's own rules hold the rest, so the call adds no secret,
-// permission, cache or concurrency of its own; it names no task, run or count, so go-lib runs
-// every test of every package, skipping none. verdict reads the call through birdtable/ci's
-// verdict action at the same commit, and needs every job of the file.
+// and the gragas job hold both, and lint from .golangci.yml's new-from-rev, as the lint member
+// does. go-lib.yml's own rules hold the rest, so the call adds no secret, permission, cache or
+// concurrency of its own; it names no task, run or count, so go-lib runs every test of every
+// package, skipping none. verdict reads the call through birdtable/ci's verdict action at the same
+// commit, and needs every job of the file.
 //
 // What it costs when this fails: CI runs whatever a branch of birdtable/ci holds that day, a
 // verdict reads another version of go-lib than the call, the call hands go-lib a secret or a
-// token that writes, a job of the file is not in the verdict, or CI skips a test.
+// token that writes, go-lib's lint reads the findings older than the baseline as red, a job of the
+// file is not in the verdict, or CI skips a test.
 func TestTheTestWorkflowCallsGoLibAtOneCommitOfMain(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
@@ -475,6 +492,7 @@ func TestTheTestWorkflowCallsGoLibAtOneCommitOfMain(t *testing.T) {
 	for _, row := range []string{
 		"select: 'off'", "race: legs", "prepare: .github/ci/prepare.sh",
 		"cleanup: .github/ci/cleanup.sh", "api: false", "gragas: 'off'", "draft: full",
+		"lint-new-from-rev: " + lintNewFromRev(t),
 	} {
 		if !strings.Contains(ci, "\n      "+row+"\n") {
 			t.Errorf("test.yml's ci job does not hand go-lib %q:\n%s", row, ci)
