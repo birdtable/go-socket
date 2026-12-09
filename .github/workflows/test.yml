@@ -102,7 +102,7 @@ jobs:
   ci:
     needs: scope
     if: ${{ needs.scope.outputs.code == 'true' }}
-    uses: birdtable/ci/.github/workflows/go-lib.yml@9176098b95dcb3402cf1a70c9c262b9e1e43dc42 # main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@3d918c2c851f3a63bd8ca3f0ee226caa453270c5 # main
     with:
       select: 'off'
       os-pr: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]'
@@ -275,7 +275,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - uses: birdtable/ci/actions/verdict@9176098b95dcb3402cf1a70c9c262b9e1e43dc42 # main
+      - uses: birdtable/ci/actions/verdict@3d918c2c851f3a63bd8ca3f0ee226caa453270c5 # main
         with:
           needs: ${{ toJSON(needs) }}
           may-skip: >-
