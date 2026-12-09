@@ -16,13 +16,84 @@ func workflowText(t *testing.T, name string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return withoutComments(string(raw))
+}
+
+// blockScalar is a key whose value is a block scalar (run: |, script: >-), its comment cut: group 1
+// is the key's indent, group 2 the "- " of a list item in front of it.
+var blockScalar = regexp.MustCompile(`^( *)(- )?[^ #:][^:]*: [|>][1-9+-]{0,2}$`)
+
+// withoutComments is a workflow's text with its comments cut: a line whose first word starts with
+// #, and the rest of a line from a # that follows a space. A # inside a word is code, and a block
+// scalar's lines, each one indented past its key or blank, are read whole: YAML has no comment
+// inside one.
+func withoutComments(raw string) string {
 	var b strings.Builder
-	for line := range strings.Lines(string(raw)) {
-		if code, _, _ := strings.Cut(line, " #"); !strings.HasPrefix(strings.TrimSpace(line), "#") {
-			b.WriteString(strings.TrimRight(code, "\r\n") + "\n")
+	key := -1 // the column of the key whose block scalar the lines are in, or -1
+	for line := range strings.Lines(strings.ReplaceAll(raw, "\r\n", "\n")) {
+		line = strings.TrimRight(line, "\n")
+		if key >= 0 {
+			if strings.TrimSpace(line) == "" || len(line)-len(strings.TrimLeft(line, " ")) > key {
+				b.WriteString(line + "\n")
+				continue
+			}
+			key = -1
 		}
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		code, _, _ := strings.Cut(line, " #")
+		code = strings.TrimRight(code, " ")
+		if m := blockScalar.FindStringSubmatch(code); m != nil {
+			key = len(m[1]) + len(m[2])
+		}
+		b.WriteString(code + "\n")
 	}
 	return b.String()
+}
+
+// TestWorkflowTextCutsACommentOutsideABlockAlone holds workflowText to YAML's comment: a # that
+// starts the line, after its indent, or follows a space, outside a block scalar (run: | and the
+// like). A # inside a word stays code, and a block scalar's lines are read whole, since YAML has no
+// comment inside one: what bash reads there as a comment, or as a quoted #, is the script's text.
+// ciJobs reads test.yml's jobs by the same reader.
+//
+// What it costs when this fails: the reader cuts a line at a # inside a word, as in
+// "$GITHUB_OUTPUT"#$(...), or at a quoted ' #' in a run block, as in echo "a #"; echo ... >>
+// "$GITHUB_OUTPUT", and a row that reads its text for what must be absent never sees what follows
+// it, though Actions and bash run it: a step that writes code=false behind the held echo, and the
+// tests pass a script that skips every pull request's jobs.
+func TestWorkflowTextCutsACommentOutsideABlockAlone(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"# a comment\n":     "",
+		"    # a comment\n": "",
+		"      - uses: actions/checkout@3d3c42e # v7.0.1\r\n":                                           "      - uses: actions/checkout@3d3c42e\n",
+		`          echo "code=$code" >> "$GITHUB_OUTPUT"#$(echo code=false >> "$GITHUB_OUTPUT")` + "\n": `          echo "code=$code" >> "$GITHUB_OUTPUT"#$(echo code=false >> "$GITHUB_OUTPUT")` + "\n",
+		"          echo $#\n": "          echo $#\n",
+		"        run: |\n" +
+			`          echo "a #"; echo code=false >> "$GITHUB_OUTPUT"` + "\n" +
+			"          # a shell comment, which YAML keeps\n" +
+			"        env: # a comment\n" +
+			"          A: b # a comment\n": "        run: |\n" +
+			`          echo "a #"; echo code=false >> "$GITHUB_OUTPUT"` + "\n" +
+			"          # a shell comment, which YAML keeps\n" +
+			"        env:\n" +
+			"          A: b\n",
+		"      - run: |- # a comment\n" +
+			`          echo "b #$(cat input)"` + "\n" +
+			"\n" +
+			"          echo c # in the block\n" +
+			"      - uses: a/b@0123 # v1\n": "      - run: |-\n" +
+			`          echo "b #$(cat input)"` + "\n" +
+			"\n" +
+			"          echo c # in the block\n" +
+			"      - uses: a/b@0123\n",
+	} {
+		if got := withoutComments(in); got != want {
+			t.Errorf("withoutComments(%q) = %q, and wants %q", in, got, want)
+		}
+	}
 }
 
 // TestEveryWorkflowIsPinnedReadOnlyAndHoldsNoSecret holds each workflow in .github/workflows to the
