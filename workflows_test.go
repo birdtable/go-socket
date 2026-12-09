@@ -287,22 +287,20 @@ func TestEveryWindowsJobMakesTheSecondAccountAndDeletesIt(t *testing.T) {
 	}
 }
 
-// secondAccountPwLines are the lines that name the second account's password, in order: its
-// making from a random source in two, its mask before its first use, net user's add, and the line
-// that hands it to the steps after through GITHUB_ENV.
-var secondAccountPwLines = []string{
-	`$pw = [System.Convert]::ToBase64String($p) -replace '[+/]', 'x'`,
-	`$pw = $pw.Substring(0, 11) + 'aZ7'`,
-	`"::add-mask::$pw"`,
-	`net user $name $pw /add /expires:never > $null`,
-	`"TESTENV_OTHER_ACCOUNT_PASSWORD=$pw" >> $env:GITHUB_ENV`,
-}
-
 // secondAccountMade fails t unless made, the pwsh that makes the second account, takes the
-// password's bytes from a cryptographic random source and names the password on
-// secondAccountPwLines alone.
+// password's bytes from a cryptographic random source and names the password on pwLines alone.
 func secondAccountMade(t *testing.T, where, made string) {
 	t.Helper()
+	// pwLines are the lines that name the second account's password, in order: its making from a
+	// random source in two, its mask before its first use, net user's add, and the line that hands
+	// it to the steps after through GITHUB_ENV.
+	pwLines := []string{
+		`$pw = [System.Convert]::ToBase64String($p) -replace '[+/]', 'x'`,
+		`$pw = $pw.Substring(0, 11) + 'aZ7'`,
+		`"::add-mask::$pw"`,
+		`net user $name $pw /add /expires:never > $null`,
+		`"TESTENV_OTHER_ACCOUNT_PASSWORD=$pw" >> $env:GITHUB_ENV`,
+	}
 	if !hasLine(made, "$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()") ||
 		!hasLine(made, "$p = [byte[]]::new(9); $rng.GetBytes($p)") {
 		t.Errorf("%s: what makes the second account takes no cryptographic random source for the "+
@@ -314,8 +312,8 @@ func secondAccountMade(t *testing.T, where, made string) {
 			named = append(named, strings.TrimSpace(line))
 		}
 	}
-	if !slices.Equal(named, secondAccountPwLines) {
-		t.Errorf("%s: the lines that name the password are %q, and want %q, its mask before its first use", where, named, secondAccountPwLines)
+	if !slices.Equal(named, pwLines) {
+		t.Errorf("%s: the lines that name the password are %q, and want %q, its mask before its first use", where, named, pwLines)
 	}
 }
 
