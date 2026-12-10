@@ -490,7 +490,7 @@ func TestTheTestWorkflowCallsGoLibAtOneCommitOfMain(t *testing.T) {
 	for _, row := range []string{
 		"select: 'off'", "race: legs", "prepare: .github/ci/prepare.sh",
 		"cleanup: .github/ci/cleanup.sh", "api: false", "gragas: blocking", "draft: full",
-		`extra-checks: '["ci-checks", "ci-lint-goos"]'`,
+		`extra-checks: '[{"task":"ci-checks","paths":["**"]},{"task":"ci-lint-goos","paths":["**"]}]'`,
 		"lint-new-from-rev: " + lintNewFromRev(t),
 	} {
 		if !strings.Contains(ci, "\n      "+row+"\n") {
