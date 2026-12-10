@@ -102,7 +102,7 @@ jobs:
   ci:
     needs: scope
     if: ${{ needs.scope.outputs.code == 'true' }}
-    uses: birdtable/ci/.github/workflows/go-lib.yml@3d918c2c851f3a63bd8ca3f0ee226caa453270c5 # main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@7edaf14b085603bf34c7c2fd045fd44cfe067d5a # main
     with:
       select: 'off'
       os-pr: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]'
@@ -110,160 +110,12 @@ jobs:
       prepare: .github/ci/prepare.sh
       cleanup: .github/ci/cleanup.sh
       api: false
-      gragas: 'off'
+      # The plugin .gragas/plugins names, and the history gragas counts against.
+      gragas: blocking
+      fetch-depth: 0
+      extra-checks: '[{"task":"ci-checks","paths":["**"]},{"task":"ci-lint-goos","paths":["**"]}]'
       draft: full
       lint-new-from-rev: 17b7ede556bae1a295430fc0e11e93fe442d5b87
-
-  # Every check but the tests, on Linux alone. Each after tidy is a tier's own member, run through
-  # the pinned go-task as the tiers run it, so CI and the local tiers hold the same checks, and
-  # each reads the systems itself: systems builds and vets for linux, darwin, windows and
-  # freebsd, lint reads every system in the Taskfile's SYSTEMS, api holds the surface against
-  # the last tag and between darwin, linux and windows, and vuln and licenses read each system
-  # of BUILT. Each member alone, never a tier: a tier ends in its wall-clock budget, which
-  # measures the runner, not the code. Each runs whatever came before, so each result shows.
-  # --force: a member that reads only the tree skips when its checksum under .task matches, and
-  # a run here must never take a pass it did not see.
-  checks:
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # Every commit and tag: api compares against the last tag, and secrets scans every
-          # commit.
-          fetch-depth: 0
-      # Go from go.mod, and the module and build cache, which main's dispatch alone saves (the
-      # save step that ends this job); every other run reads it.
-      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
-      - name: go mod download
-        timeout-minutes: 30
-        run: go mod download
-      # -mod=mod would let an untidy go.mod pass the steps after this. The root module alone: go
-      # mod tidy -modfile=tools/<tool>.mod would add the library's own requirements to that
-      # tool's graph, which the Taskfile keeps apart, so each tools/*.mod holds what go get -tool
-      # writes into an empty modfile instead.
-      - name: go mod tidy -diff
-        timeout-minutes: 30
-        run: go mod tidy -diff
-      - name: fmt
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force fmt
-      - name: taskfile
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force taskfile
-      - name: systems
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force systems
-      - name: lint
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force lint
-      - name: api
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force api
-      - name: vuln
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force vuln
-      - name: licenses
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force licenses
-      - name: size
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force size
-      - name: secrets
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force secrets
-      # Saves the cache only on main's dispatch at its own commit; any other run reads it alone.
-      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
-
-  # gragas: golangci-lint with .golangci.yml, gragas's preset, on linux, darwin and windows by
-  # GOOS with each linter's count, then gragas check against the rulebook .gragas/pin.yaml pins,
-  # through the golangci-lint plugin at the digest below. The lint's verdict comes last, so
-  # gragas check runs and reports even when the lint found something.
-  gragas:
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # gragas check reads main's history for what the change adds.
-          fetch-depth: 0
-          persist-credentials: false
-      # Go from go.mod, and the module and build cache, which main's dispatch alone saves (the
-      # save step that ends this job); every other run reads it.
-      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
-      - name: lint, linux, darwin and windows
-        id: lint
-        timeout-minutes: 30
-        run: |
-          lint=$(CGO_ENABLED=0 go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
-          echo "lint=$lint" >> "$GITHUB_OUTPUT"
-          red=0
-          for os in linux darwin windows; do
-            echo "== lint, GOOS=$os"
-            CGO_ENABLED=0 GOOS=$os "$lint" run --allow-parallel-runners --show-stats ./... || red=1
-          done
-          echo "red=$red" >> "$GITHUB_OUTPUT"
-      - name: gragas check
-        id: check
-        timeout-minutes: 30
-        env:
-          GRAGAS_COMMIT: c2643de52fd6d1d0e2be13d558e92713792b33e7
-          PLUGIN: golangci-lint@1.0.2
-          PLUGIN_DIGEST: sha256:4f4a86c3f0bbe017410d5b7535aeb4f62f3e091b0f32db4d8fed567c00811570
-          LINT: ${{ steps.lint.outputs.lint }}
-        run: |
-          gragas=$(go tool -modfile=tools/gragas.mod -n gragas)
-          src="$RUNNER_TEMP/gragas"
-          git -c advice.detachedHead=false clone --quiet --depth 1 --branch v0.1.0-rc.2 \
-            https://github.com/birdtable/gragas.git "$src"
-          if [ "$(git -C "$src" rev-parse HEAD)" != "$GRAGAS_COMMIT" ]; then
-            echo "gragas v0.1.0-rc.2 is not $GRAGAS_COMMIT"
-            exit 1
-          fi
-          mkdir -p "$HOME/.config/gragas"
-          {
-            echo 'version: 1'
-            echo 'programs:'
-            echo "  git: $(command -v git)"
-            echo 'tool-paths:'
-            echo "  $(pwd -P):"
-            echo "    golangci-lint@2.15.0: $LINT"
-          } > "$HOME/.config/gragas/settings.yaml"
-          cat "$HOME/.config/gragas/settings.yaml"
-          "$gragas" fetch --apply
-          "$gragas" plugin add "$src/plugins/golangci-lint/1.0.2" --apply
-          "$gragas" plugin approve "$PLUGIN" --digest "$PLUGIN_DIGEST" --apply
-          code=0
-          GRAGAS_BASE_REF=origin/main "$gragas" check || code=$?
-          if [ "$code" -ne 0 ]; then echo "gragas check ended $code"; exit 1; fi
-      - name: the lint's verdict
-        if: ${{ !cancelled() && steps.lint.outputs.red != '' }}
-        env:
-          RED: ${{ steps.lint.outputs.red }}
-        run: |
-          if [ "$RED" != 0 ]; then echo "the lint found what it lists above"; exit 1; fi
-      # Saves the cache only on main's dispatch at its own commit; any other run reads it alone.
-      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
 
   # The one check of this workflow that main's rules require, beside public-text: it runs whatever
   # happened to the others and is red unless every one of them is green, or unless the pull request
@@ -271,12 +123,12 @@ jobs:
   # joins needs.
   verdict:
     if: ${{ always() }}
-    needs: [scope, ci, checks, gragas]
+    needs: [scope, ci]
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - uses: birdtable/ci/actions/verdict@3d918c2c851f3a63bd8ca3f0ee226caa453270c5 # main
+      - uses: birdtable/ci/actions/verdict@7edaf14b085603bf34c7c2fd045fd44cfe067d5a # main
         with:
           needs: ${{ toJSON(needs) }}
           may-skip: >-
-            ${{ needs.scope.outputs.code == 'false' && '["ci","checks","gragas"]' || '[]' }}
+            ${{ needs.scope.outputs.code == 'false' && '["ci"]' || '[]' }}
