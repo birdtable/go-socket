@@ -457,8 +457,8 @@ func lintNewFromRev(t *testing.T) string {
 // TestTheTestWorkflowCallsGoLibAtOneCommitOfMain holds test.yml's ci job to one call of
 // birdtable/ci's go-lib workflow, at a full commit sha of ci's main, after scope and only where
 // scope found code, with the settings go-socket needs: every package (select off), the race
-// detector, prepare.sh and cleanup.sh, and api and gragas off, since the checks job's api member
-// and the gragas job hold both, and lint from .golangci.yml's new-from-rev, as the lint member
+// detector, prepare.sh and cleanup.sh, api off, since task ci-checks runs the api member, gragas
+// blocking, and lint from .golangci.yml's new-from-rev, as the lint member
 // does. go-lib.yml's own rules hold the rest, so the call adds no secret, permission, cache or
 // concurrency of its own; it names no task, run or count, so go-lib runs every test of every
 // package, skipping none. verdict reads the call through birdtable/ci's verdict action at the same
@@ -489,7 +489,8 @@ func TestTheTestWorkflowCallsGoLibAtOneCommitOfMain(t *testing.T) {
 	}
 	for _, row := range []string{
 		"select: 'off'", "race: legs", "prepare: .github/ci/prepare.sh",
-		"cleanup: .github/ci/cleanup.sh", "api: false", "gragas: 'off'", "draft: full",
+		"cleanup: .github/ci/cleanup.sh", "api: false", "gragas: blocking", "draft: full",
+		`extra-checks: '["ci-checks", "ci-lint-goos"]'`,
 		"lint-new-from-rev: " + lintNewFromRev(t),
 	} {
 		if !strings.Contains(ci, "\n      "+row+"\n") {
@@ -501,18 +502,21 @@ func TestTheTestWorkflowCallsGoLibAtOneCommitOfMain(t *testing.T) {
 			t.Errorf("test.yml's ci job names %q, which go-lib.yml's own rules hold:\n%s", bad, ci)
 		}
 	}
-	if !hasLine(jobs["checks"], "run: go tool -modfile=tools/task.mod task --force api") ||
-		!hasLine(jobs["gragas"], `GRAGAS_BASE_REF=origin/main "$gragas" check || code=$?`) {
-		t.Error("test.yml's checks job runs no api member, or its gragas job no gragas check, which go-lib's are off for")
+	checks, err := os.ReadFile(filepath.Join(".github", "ci", "ci-checks.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasLine(strings.ReplaceAll(string(checks), "\r\n", "\n"), `go tool -modfile=tools/task.mod task --force api || failed="$failed api"`) {
+		t.Error("task ci-checks's script runs no api member, which go-lib's is off for")
 	}
 	if n := strings.Count(text, "      - uses: birdtable/ci/actions/verdict@"+sha+" # main\n"); n != 1 {
 		t.Errorf("test.yml uses birdtable/ci's verdict action at go-lib's commit %s %d times, and wants once", sha, n)
 	}
 	verdict := jobs["verdict"]
-	needs := []string{"scope", "ci", "checks", "gragas"}
+	needs := []string{"scope", "ci"}
 	if !strings.HasPrefix(verdict, "    if: ${{ always() }}\n    needs: ["+strings.Join(needs, ", ")+"]\n") ||
-		!strings.Contains(verdict, `${{ needs.scope.outputs.code == 'false' && '["ci","checks","gragas"]' || '[]' }}`) {
-		t.Errorf("test.yml's verdict does not run always, need %q, and let a skip of ci, checks and gragas pass only where scope found no code:\n%s", needs, verdict)
+		!strings.Contains(verdict, `${{ needs.scope.outputs.code == 'false' && '["ci"]' || '[]' }}`) {
+		t.Errorf("test.yml's verdict does not run always, need %q, and let a skip of ci pass only where scope found no code:\n%s", needs, verdict)
 	}
 	for name := range jobs {
 		if name != "verdict" && !slices.Contains(needs, name) {

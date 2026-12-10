@@ -127,7 +127,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - uses: birdtable/ci/actions/verdict@3d918c2c851f3a63bd8ca3f0ee226caa453270c5 # main
+      - uses: birdtable/ci/actions/verdict@7edaf14b085603bf34c7c2fd045fd44cfe067d5a # main
         with:
           needs: ${{ toJSON(needs) }}
           may-skip: >-
