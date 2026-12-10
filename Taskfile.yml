@@ -651,11 +651,3 @@ tasks:
       GOPROXY: 'https://proxy.golang.org'
     cmds:
       - bash .github/ci/ci-checks.sh
-
-  ci-lint-goos:
-    desc: 'lint for linux, darwin and windows; go-lib lints for linux alone'
-    env:
-      GOFLAGS: '-mod=mod'
-      GOPROXY: 'https://proxy.golang.org'
-    cmds:
-      - bash .github/ci/ci-lint-goos.sh
