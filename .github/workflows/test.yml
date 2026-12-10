@@ -130,5 +130,6 @@ jobs:
       - uses: birdtable/ci/actions/verdict@7edaf14b085603bf34c7c2fd045fd44cfe067d5a # main
         with:
           needs: ${{ toJSON(needs) }}
+          proof: true
           may-skip: >-
             ${{ needs.scope.outputs.code == 'false' && '["ci"]' || '[]' }}
