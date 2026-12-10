@@ -113,7 +113,9 @@ jobs:
       # The plugin .gragas/plugins names, and the history gragas counts against.
       gragas: blocking
       fetch-depth: 0
-      extra-checks: '[{"task":"ci-checks","paths":["**"]},{"task":"ci-lint-goos","paths":["**"]}]'
+      # The lint reads the Linux, macOS and Windows files, as ci-lint-goos did.
+      lint-goos: '["darwin", "linux", "windows"]'
+      extra-checks: '[{"task":"ci-checks","paths":["**"]}]'
       draft: full
       lint-new-from-rev: 17b7ede556bae1a295430fc0e11e93fe442d5b87
 

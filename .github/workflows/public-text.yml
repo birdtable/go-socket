@@ -6,6 +6,10 @@ on:
     types: [opened, edited, synchronize, reopened]
 permissions:
   contents: read
+# A newer push or edit of the same pull request cancels the run it supersedes, as test.yml's does.
+concurrency:
+  group: public-text-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   public-text:
     uses: birdtable/ci/.github/workflows/public-text.yml@7edaf14b085603bf34c7c2fd045fd44cfe067d5a # main
