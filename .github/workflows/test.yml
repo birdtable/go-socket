@@ -113,7 +113,7 @@ jobs:
       # The plugin .gragas/plugins names, and the history gragas counts against.
       gragas: blocking
       fetch-depth: 0
-      extra-checks: '["ci-checks", "ci-lint-goos"]'
+      extra-checks: '[{"task":"ci-checks", "paths":["**"]}, {"task":"ci-lint-goos", "paths":["**"]}]'
       draft: full
       lint-new-from-rev: 17b7ede556bae1a295430fc0e11e93fe442d5b87
 
