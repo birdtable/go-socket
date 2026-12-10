@@ -642,3 +642,20 @@ tasks:
           VERSION: '{{.VERSION}}'
       - cmd: go run ./internal/cmd/gate changelog -- {{.CHANGIE}}
         timeout: 10m
+
+  # The jobs birdtable/ci tools/callers moved out of the workflows, each run by go-lib's extra-checks.
+  ci-checks:
+    desc: 'the checks job: every check runs, and any red one fails the task'
+    env:
+      GOFLAGS: '-mod=mod'
+      GOPROXY: 'https://proxy.golang.org'
+    cmds:
+      - bash .github/ci/ci-checks.sh
+
+  ci-lint-goos:
+    desc: 'lint for linux, darwin and windows; go-lib lints for linux alone'
+    env:
+      GOFLAGS: '-mod=mod'
+      GOPROXY: 'https://proxy.golang.org'
+    cmds:
+      - bash .github/ci/ci-lint-goos.sh
