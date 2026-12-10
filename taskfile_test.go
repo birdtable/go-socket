@@ -1382,7 +1382,7 @@ func TestTheAPIGateRunsInCIAndRelease(t *testing.T) {
 	if release := taskBlock(t, string(raw), "release-members"); !strings.Contains(release, "\n      - api\n") {
 		t.Errorf("release's members do not include api:\n%s", release)
 	}
-	ci, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
+	ci, err := os.ReadFile(filepath.Join(".github", "ci", "ci-checks.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1800,9 +1800,9 @@ func TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang(t *testing.T) {
 			t.Errorf("%s's commands have the timeouts %v, and want two, each %sm", c.task, limits, c.limit)
 		}
 	}
-	if ci, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml")); err != nil {
+	if ci, err := os.ReadFile(filepath.Join(".github", "ci", "ci-checks.sh")); err != nil {
 		t.Error(err)
-	} else if !strings.Contains(string(ci), "task --force lint\n") || strings.Contains(string(ci), "lint-release") {
+	} else if !strings.Contains(string(ci), "task --force lint ||") || strings.Contains(string(ci), "lint-release") {
 		t.Errorf("CI's test workflow runs lint-release, or not lint:\n%s", ci)
 	}
 	if release := taskBlock(t, string(raw), "release-members"); !strings.Contains(release, "\n      - lint-release\n") || strings.Contains(release, "\n      - lint\n") {
