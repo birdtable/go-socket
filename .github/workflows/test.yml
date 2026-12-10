@@ -1,107 +1,17 @@
-# Runs the tests on GitHub's hosted runners, on Linux and Windows on amd64 and arm64 and on macOS,
-# and every other check on Linux, for every pull request and by hand: a pull request lands on a
-# green run of a head up to date with main, so main's tree is that head's and a landing runs
-# nothing again; a tag push runs nothing, as the release tier proves the tagged tree; the
-# pre-push hook runs the leak tier alone.
-#
-# The ci job is birdtable/ci's shared go-lib workflow, pinned by its commit on main: go test, with
-# the race detector where Go has one, on each system, after .github/ci/prepare.sh, with each
-# package's tests counted, and .github/ci/cleanup.sh after it on every path. go-lib.yml's own rules
-# hold what it runs: its token reads contents alone, it takes no secret, keeps no credential in a
-# checkout, reads the cache and never writes it, and runs one macOS job. On Windows prepare.sh
-# makes a local account of its own, with a password made in the job and masked, for peer's tests
-# of a second account, and cleanup.sh deletes it.
-#
-# The checks job runs fmt, the Taskfile lint, tidy, the build and vet, lint, api, vuln, licenses,
-# size and secrets on ubuntu-latest, and each check that reads one system's build reads darwin,
-# windows and linux in turn by GOOS, so no system's files go unread. The gragas job lints the
-# module with gragas's golangci-lint preset on linux, darwin and windows, and runs gragas check
-# against the rulebook .gragas/pin.yaml pins.
-#
-# A newer run of one ref cancels the one still going, and so frees its macOS runner. It holds no
-# secret, and its token reads the repository's contents alone. Every module is fetched through
-# the public Go module proxy alone, as a program that imports go-socket fetches them; govulncheck
-# reads the Go vulnerability database as well. checks and gragas set Go up through
-# birdtable/.github's setup-go-lib, at a pinned commit: every run reads the module and build cache
-# it keeps, and only a dispatch of this workflow on main, at main's own commit, saves it, in the
-# step that ends each job, so no pull request's run can put anything in what main's runs read.
-# go-socket is one module, at the root; the modules under tools/ pin the developer tools and no
-# program imports them.
-#
-# Each job of this file holds 180 minutes, a cap on a runner a hang holds, and each step that runs
-# a tool holds 30 minutes, where only its own running time counts.
+# .github/workflows/test.yml: the go-lib preset, written by birdtable/ci tools/callers from this file's
+# earlier jobs. What each job does and every setting: birdtable/ci docs/go-lib.md
 name: test
-
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_dispatch:
-
-# One run per workflow and ref: a push to a pull request's branch cancels that ref's run still
-# going.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: test-${{ github.ref }}
   cancel-in-progress: true
-
 permissions:
   contents: read
-
-env:
-  GOFLAGS: -mod=mod
-  GOPROXY: https://proxy.golang.org
-
 jobs:
-  # A pull request that changes only the changelog (CHANGELOG.md, .changes/) and images outside
-  # testdata/ (docs/mark/'s marks) runs no other job, and verdict passes it: no test reads either,
-  # and the release tier proves the tagged tree on every system. Anything else runs every job.
-  # The one switch on the event in this workflow:
-  # a dispatch has no pull request's diff, so it runs every job.
-  scope:
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    outputs:
-      code: ${{ steps.diff.outputs.code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ github.event_name == 'pull_request' }}
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - id: diff
-        timeout-minutes: 2
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          code=true
-          if [ "$EVENT" = pull_request ]; then
-            # The pull request's merge commit against its first parent, main: exactly what the
-            # pull request changes. --no-renames names both sides of a rename, so a code file
-            # moved under .changes/ still counts as code.
-            files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
-            # Not code: the changelog, and an image by its extension, unless it is under
-            # testdata/, where a test may read it. Each grep reads a here-string, not a pipe. Only
-            # exit 1, no line matched, from both greps skips: a grep that fails exits 2 and leaves
-            # code=true.
-            other=0
-            grep -qvE '^(CHANGELOG\.md|\.changes/.+|.+\.(svg|png|jpe?g|gif|webp))$' <<<"$files" ||
-              other=$?
-            fixture=0
-            grep -qE '(^|/)testdata/' <<<"$files" || fixture=$?
-            if [ -n "$files" ] && [ "$other" = 1 ] && [ "$fixture" = 1 ]; then
-              code=false
-            fi
-          fi
-          echo "changed files: ${files:-(not a pull request)}; code=$code"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-
-  # go test on each system, and nothing else: the one job that needs the system it tests, every
-  # system on every run. select off tests every package; race legs runs each system's one test
-  # job under -race, but on windows/arm64, where Go has no race detector. api and gragas are off:
-  # the checks job's api member holds the API, and the gragas job is red on a finding. go-lib's
-  # golangci-lint reports from .golangci.yml's new-from-rev, as the lint member does.
   ci:
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
     uses: birdtable/ci/.github/workflows/go-lib.yml@3d918c2c851f3a63bd8ca3f0ee226caa453270c5 # main
     with:
       select: 'off'
@@ -113,170 +23,14 @@ jobs:
       gragas: 'off'
       draft: full
       lint-new-from-rev: 17b7ede556bae1a295430fc0e11e93fe442d5b87
-
-  # Every check but the tests, on Linux alone. Each after tidy is a tier's own member, run through
-  # the pinned go-task as the tiers run it, so CI and the local tiers hold the same checks, and
-  # each reads the systems itself: systems builds and vets for linux, darwin, windows and
-  # freebsd, lint reads every system in the Taskfile's SYSTEMS, api holds the surface against
-  # the last tag and between darwin, linux and windows, and vuln and licenses read each system
-  # of BUILT. Each member alone, never a tier: a tier ends in its wall-clock budget, which
-  # measures the runner, not the code. Each runs whatever came before, so each result shows.
-  # --force: a member that reads only the tree skips when its checksum under .task matches, and
-  # a run here must never take a pass it did not see.
-  checks:
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # Every commit and tag: api compares against the last tag, and secrets scans every
-          # commit.
-          fetch-depth: 0
-      # Go from go.mod, and the module and build cache, which main's dispatch alone saves (the
-      # save step that ends this job); every other run reads it.
-      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
-      - name: go mod download
-        timeout-minutes: 30
-        run: go mod download
-      # -mod=mod would let an untidy go.mod pass the steps after this. The root module alone: go
-      # mod tidy -modfile=tools/<tool>.mod would add the library's own requirements to that
-      # tool's graph, which the Taskfile keeps apart, so each tools/*.mod holds what go get -tool
-      # writes into an empty modfile instead.
-      - name: go mod tidy -diff
-        timeout-minutes: 30
-        run: go mod tidy -diff
-      - name: fmt
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force fmt
-      - name: taskfile
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force taskfile
-      - name: systems
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force systems
-      - name: lint
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force lint
-      - name: api
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force api
-      - name: vuln
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force vuln
-      - name: licenses
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force licenses
-      - name: size
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force size
-      - name: secrets
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: go tool -modfile=tools/task.mod task --force secrets
-      # Saves the cache only on main's dispatch at its own commit; any other run reads it alone.
-      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
-
-  # gragas: golangci-lint with .golangci.yml, gragas's preset, on linux, darwin and windows by
-  # GOOS with each linter's count, then gragas check against the rulebook .gragas/pin.yaml pins,
-  # through the golangci-lint plugin at the digest below. The lint's verdict comes last, so
-  # gragas check runs and reports even when the lint found something.
-  gragas:
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # gragas check reads main's history for what the change adds.
-          fetch-depth: 0
-          persist-credentials: false
-      # Go from go.mod, and the module and build cache, which main's dispatch alone saves (the
-      # save step that ends this job); every other run reads it.
-      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
-      - name: lint, linux, darwin and windows
-        id: lint
-        timeout-minutes: 30
-        run: |
-          lint=$(CGO_ENABLED=0 go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
-          echo "lint=$lint" >> "$GITHUB_OUTPUT"
-          red=0
-          for os in linux darwin windows; do
-            echo "== lint, GOOS=$os"
-            CGO_ENABLED=0 GOOS=$os "$lint" run --allow-parallel-runners --show-stats ./... || red=1
-          done
-          echo "red=$red" >> "$GITHUB_OUTPUT"
-      - name: gragas check
-        id: check
-        timeout-minutes: 30
-        env:
-          GRAGAS_COMMIT: c2643de52fd6d1d0e2be13d558e92713792b33e7
-          PLUGIN: golangci-lint@1.0.2
-          PLUGIN_DIGEST: sha256:4f4a86c3f0bbe017410d5b7535aeb4f62f3e091b0f32db4d8fed567c00811570
-          LINT: ${{ steps.lint.outputs.lint }}
-        run: |
-          gragas=$(go tool -modfile=tools/gragas.mod -n gragas)
-          src="$RUNNER_TEMP/gragas"
-          git -c advice.detachedHead=false clone --quiet --depth 1 --branch v0.1.0-rc.2 \
-            https://github.com/birdtable/gragas.git "$src"
-          if [ "$(git -C "$src" rev-parse HEAD)" != "$GRAGAS_COMMIT" ]; then
-            echo "gragas v0.1.0-rc.2 is not $GRAGAS_COMMIT"
-            exit 1
-          fi
-          mkdir -p "$HOME/.config/gragas"
-          {
-            echo 'version: 1'
-            echo 'programs:'
-            echo "  git: $(command -v git)"
-            echo 'tool-paths:'
-            echo "  $(pwd -P):"
-            echo "    golangci-lint@2.15.0: $LINT"
-          } > "$HOME/.config/gragas/settings.yaml"
-          cat "$HOME/.config/gragas/settings.yaml"
-          "$gragas" fetch --apply
-          "$gragas" plugin add "$src/plugins/golangci-lint/1.0.2" --apply
-          "$gragas" plugin approve "$PLUGIN" --digest "$PLUGIN_DIGEST" --apply
-          code=0
-          GRAGAS_BASE_REF=origin/main "$gragas" check || code=$?
-          if [ "$code" -ne 0 ]; then echo "gragas check ended $code"; exit 1; fi
-      - name: the lint's verdict
-        if: ${{ !cancelled() && steps.lint.outputs.red != '' }}
-        env:
-          RED: ${{ steps.lint.outputs.red }}
-        run: |
-          if [ "$RED" != 0 ]; then echo "the lint found what it lists above"; exit 1; fi
-      # Saves the cache only on main's dispatch at its own commit; any other run reads it alone.
-      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
-
-  # The one check of this workflow that main's rules require, beside public-text: it runs whatever
-  # happened to the others and is red unless every one of them is green, or unless the pull request
-  # changes only the changelog or images and scope skipped the rest. A new job of this workflow
-  # joins needs.
+      extra-checks: '["ci-checks", "ci-gragas"]'
   verdict:
-    if: ${{ always() }}
-    needs: [scope, ci, checks, gragas]
+    if: always()
+    needs: [ci]
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 5
     steps:
-      - uses: birdtable/ci/actions/verdict@3d918c2c851f3a63bd8ca3f0ee226caa453270c5 # main
+      # A commit of birdtable/ci's main, which Dependabot moves on.
+      - uses: birdtable/ci/actions/verdict@077c7642edae75468549a600da9e600842b5730e # main
         with:
           needs: ${{ toJSON(needs) }}
-          may-skip: >-
-            ${{ needs.scope.outputs.code == 'false' && '["ci","checks","gragas"]' || '[]' }}
