@@ -128,8 +128,49 @@ func TestEveryWorkflowIsPinnedReadOnlyAndHoldsNoSecret(t *testing.T) {
 		if !regexp.MustCompile(`(?m)^permissions:\n  contents: read\n`).MatchString(text) {
 			t.Errorf("%s: its top-level permissions are not contents: read alone", name)
 		}
-		if strings.Contains(text, "write") || strings.Contains(text, "pull_request_target") || strings.Contains(text, "secrets.") {
+		if strings.Contains(text, "write") || strings.Contains(text, "pull_request_target") || namesASecret(name, text) {
 			t.Errorf("%s: it names write, pull_request_target or a secret", name)
+		}
+	}
+}
+
+// namesSecretBlock is the one secret a workflow here may pass: public-text.yml hands the called
+// workflow the private names list, as own-ci.sh's names_secret accepts it, and nothing else.
+var namesSecretBlock = regexp.MustCompile(`(?m)^    secrets:\n      names: \$\{\{ secrets\.PUBLIC_TEXT_NAMES \}\}\n`)
+
+// namesASecret reports whether the workflow name, of that text, passes or reads a secret but the one
+// namesSecretBlock gives public-text.yml: any other secret, secrets: inherit, a second key under
+// secrets:, and the same secret in another file are all a secret named.
+func namesASecret(name, text string) bool {
+	if name == "public-text.yml" {
+		if loc := namesSecretBlock.FindStringIndex(text); loc != nil {
+			text = text[:loc[0]] + text[loc[1]:]
+		}
+	}
+	return strings.Contains(text, "secrets.") || regexp.MustCompile(`(?m)^\s*secrets:`).MatchString(text)
+}
+
+// TestTheSecretGuardLetsThroughPublicTextsNamesAlone holds the guard above red on every secret but
+// the one it allows.
+//
+// What it costs when this fails: a workflow takes a secret in a public library's CI and nothing says so.
+func TestTheSecretGuardLetsThroughPublicTextsNamesAlone(t *testing.T) {
+	t.Parallel()
+	const names = "    secrets:\n      names: ${{ secrets.PUBLIC_TEXT_NAMES }}\n"
+	for _, c := range []struct {
+		what, file, text string
+		want             bool
+	}{
+		{"the names secret in public-text.yml", "public-text.yml", "jobs:\n  public-text:\n" + names, false},
+		{"no secret", "test.yml", "jobs:\n  ci:\n    uses: x\n", false},
+		{"the names secret in another file", "test.yml", "jobs:\n  ci:\n" + names, true},
+		{"another secret under names", "public-text.yml", "jobs:\n  public-text:\n    secrets:\n      names: ${{ secrets.OTHER }}\n", true},
+		{"secrets: inherit", "public-text.yml", "jobs:\n  public-text:\n    secrets: inherit\n", true},
+		{"a second key", "public-text.yml", "jobs:\n  public-text:\n" + names + "      token: ${{ secrets.TOKEN }}\n", true},
+		{"the names secret twice", "public-text.yml", "jobs:\n  a:\n" + names + "  b:\n" + names, true},
+	} {
+		if got := namesASecret(c.file, c.text); got != c.want {
+			t.Errorf("%s: namesASecret = %v, and wants %v", c.what, got, c.want)
 		}
 	}
 }
