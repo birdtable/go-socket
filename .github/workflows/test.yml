@@ -34,6 +34,7 @@ name: test
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_dispatch:
 
 # One run per workflow and ref: a push to a pull request's branch cancels that ref's run still
@@ -75,13 +76,13 @@ jobs:
       lint-new-from-rev: 17b7ede556bae1a295430fc0e11e93fe442d5b87
 
   # The one check of this workflow that main's rules require, beside public-text: it runs whatever
-  # happened to the others and is red unless every one of them is green,. A new job of this workflow
+  # happened to the others and is red unless every one of them is green. A new job of this workflow
   # joins needs.
   verdict:
     if: ${{ always() }}
     needs: [ci]
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 5
     steps:
       - uses: birdtable/ci/actions/verdict@469dd91c8b5c4a27d2b87b4fee4e77bbfbfc0a43 # main
         with:
