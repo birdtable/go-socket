@@ -22,7 +22,7 @@ permissions:
 jobs:
   ci:
     if: ${{ !github.event.repository.private && (github.event_name == 'merge_group' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:full') || startsWith(github.head_ref, 'drain-') && github.event.pull_request.draft != true && github.event.action != 'synchronize')) }}
-    uses: birdtable/ci/.github/workflows/go-lib.yml@b0a3eac1f2484b760ac8364fcdf3f4c7068824db # main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@e4c23e22d7999b6abb0f7abe73446f3263454941 # main
     with:
       select: module
       os-pr: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]'
@@ -38,6 +38,7 @@ jobs:
       extra-checks: '[{"task":"ci-checks","paths":["**"]}]'
       draft: full
       lint-new-from-rev: 17b7ede556bae1a295430fc0e11e93fe442d5b87
+      proof-from-label: true
   verdict:
     if: ${{ !github.event.repository.private && always() && github.event_name != 'push' }}
     needs: [ci]
@@ -45,7 +46,7 @@ jobs:
     timeout-minutes: 5
     steps:
       # A commit of birdtable/ci's main, which Dependabot moves on.
-      - uses: birdtable/ci/actions/verdict@b0a3eac1f2484b760ac8364fcdf3f4c7068824db # main
+      - uses: birdtable/ci/actions/verdict@e4c23e22d7999b6abb0f7abe73446f3263454941 # main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true
