@@ -50,59 +50,13 @@ env:
   GOPROXY: https://proxy.golang.org
 
 jobs:
-  # A pull request that changes only the changelog (CHANGELOG.md, .changes/) and images outside
-  # testdata/ (docs/mark/'s marks) runs no other job, and verdict passes it: no test reads either,
-  # and the release tier proves the tagged tree on every system. Anything else runs every job.
-  # The one switch on the event in this workflow:
-  # a dispatch has no pull request's diff, so it runs every job.
-  scope:
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    outputs:
-      code: ${{ steps.diff.outputs.code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ github.event_name == 'pull_request' }}
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - id: diff
-        timeout-minutes: 2
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          code=true
-          if [ "$EVENT" = pull_request ]; then
-            # The pull request's merge commit against its first parent, main: exactly what the
-            # pull request changes. --no-renames names both sides of a rename, so a code file
-            # moved under .changes/ still counts as code.
-            files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
-            # Not code: the changelog, and an image by its extension, unless it is under
-            # testdata/, where a test may read it. Each grep reads a here-string, not a pipe. Only
-            # exit 1, no line matched, from both greps skips: a grep that fails exits 2 and leaves
-            # code=true.
-            other=0
-            grep -qvE '^(CHANGELOG\.md|\.changes/.+|.+\.(svg|png|jpe?g|gif|webp))$' <<<"$files" ||
-              other=$?
-            fixture=0
-            grep -qE '(^|/)testdata/' <<<"$files" || fixture=$?
-            if [ -n "$files" ] && [ "$other" = 1 ] && [ "$fixture" = 1 ]; then
-              code=false
-            fi
-          fi
-          echo "changed files: ${files:-(not a pull request)}; code=$code"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-
   # go test on each system, and nothing else: the one job that needs the system it tests, every
   # system on every run. select off tests every package; race legs runs each system's one test
   # job under -race, but on windows/arm64, where Go has no race detector. api and gragas are off:
   # the checks job's api member holds the API, and the gragas job is red on a finding. go-lib's
   # golangci-lint reports from .golangci.yml's new-from-rev, as the lint member does.
   ci:
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
-    uses: birdtable/ci/.github/workflows/go-lib.yml@7edaf14b085603bf34c7c2fd045fd44cfe067d5a # main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@91691dc218fbd333e3d720037beba0a3f2890bd8 # main
     with:
       select: 'off'
       os-pr: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]'
@@ -120,18 +74,16 @@ jobs:
       lint-new-from-rev: 17b7ede556bae1a295430fc0e11e93fe442d5b87
 
   # The one check of this workflow that main's rules require, beside public-text: it runs whatever
-  # happened to the others and is red unless every one of them is green, or unless the pull request
-  # changes only the changelog or images and scope skipped the rest. A new job of this workflow
+  # happened to the others and is red unless every one of them is green,. A new job of this workflow
   # joins needs.
   verdict:
     if: ${{ always() }}
-    needs: [scope, ci]
+    needs: [ci]
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - uses: birdtable/ci/actions/verdict@7edaf14b085603bf34c7c2fd045fd44cfe067d5a # main
+      - uses: birdtable/ci/actions/verdict@91691dc218fbd333e3d720037beba0a3f2890bd8 # main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true
-          may-skip: >-
-            ${{ needs.scope.outputs.code == 'false' && '["ci"]' || '[]' }}
+          own-ci: true
