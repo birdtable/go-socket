@@ -1,7 +1,6 @@
 # .github/workflows/release-tier.yml: the go-release-proof preset, written by birdtable/ci tools/callers from this file's
 # earlier jobs. What each job does and every setting: birdtable/ci docs/go-release-proof.md
 name: release-tier
-run-name: release-tier ${{ inputs.version }} at ${{ inputs.sha }}
 on:
   workflow_dispatch:
     inputs:
@@ -13,22 +12,22 @@ on:
         description: 'the tag the release is for, as v0.7.0'
         required: true
         type: string
-# birdtable/ci's standard concurrency block: a pull request or a dispatch cancels this file's older run
-# on the same ref, and no other run is ever cancelled. What it reads: birdtable/ci docs/own-ci.md
+# birdtable/ci's standard concurrency block, skein's: a newer run of a drain's ready pull request, or of
+# a pull request labelled ci:full, cancels the older one; no other run is ever cancelled, and each
+# group starts with this file's name. What it reads: birdtable/ci docs/own-ci.md
 concurrency:
   group: >-
-    ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
-    && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/drain-')
-    && !startsWith(github.head_ref, 'drain-') && !startsWith(github.ref, 'refs/tags/')
-    && !(github.event.action == 'synchronize' && github.event.pull_request.draft)
-    && github.workflow_ref || github.run_id }}
-  cancel-in-progress: true
+    ${{ github.event_name != 'pull_request' && format('release-tier-{0}', github.run_id)
+    || startsWith(github.head_ref, 'drain-') && (github.event.pull_request.draft != true && github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && format('release-tier-{0}', github.ref)
+    || !startsWith(github.head_ref, 'drain-') && contains(github.event.pull_request.labels.*.name, 'ci:full') && format('release-tier-ci-full-{0}', github.ref)
+    || format('release-tier-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (startsWith(github.head_ref, 'drain-') || contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
 permissions:
   contents: read
   actions: read
 jobs:
   proof:
-    uses: birdtable/ci/.github/workflows/go-release-proof.yml@469dd91c8b5c4a27d2b87b4fee4e77bbfbfc0a43 # main
+    uses: birdtable/ci/.github/workflows/go-release-proof.yml@b0a3eac1f2484b760ac8364fcdf3f4c7068824db # main
     with:
       tag-sha: ${{ inputs.sha }}
       tag: ${{ inputs.version }}

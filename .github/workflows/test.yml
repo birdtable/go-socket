@@ -1,64 +1,28 @@
-# Runs the tests on GitHub's hosted runners, on Linux and Windows on amd64 and arm64 and on macOS,
-# and every other check on Linux, for every pull request and by hand: a pull request lands on a
-# green run of a head up to date with main, so main's tree is that head's and a landing runs
-# nothing again; a tag push runs nothing, as the release tier proves the tagged tree; the
-# pre-push hook runs the leak tier alone.
-#
-# The ci job is birdtable/ci's shared go-lib workflow, pinned by its commit on main: go test, with
-# the race detector where Go has one, on each system, after .github/ci/prepare.sh, with each
-# package's tests counted, and .github/ci/cleanup.sh after it on every path. go-lib.yml's own rules
-# hold what it runs: its token reads contents alone, it takes no secret, keeps no credential in a
-# checkout, reads the cache and never writes it, and runs one macOS job. On Windows prepare.sh
-# makes a local account of its own, with a password made in the job and masked, for peer's tests
-# of a second account, and cleanup.sh deletes it.
-#
-# The checks job runs fmt, the Taskfile lint, tidy, the build and vet, lint, api, vuln, licenses,
-# size and secrets on ubuntu-latest, and each check that reads one system's build reads darwin,
-# windows and linux in turn by GOOS, so no system's files go unread. The gragas job lints the
-# module with gragas's golangci-lint preset on linux, darwin and windows, and runs gragas check
-# against the rulebook .gragas/pin.yaml pins.
-#
-# A newer run of one ref cancels the one still going, and so frees its macOS runner. It holds no
-# secret, and its token reads the repository's contents alone. Every module is fetched through
-# the public Go module proxy alone, as a program that imports go-socket fetches them; govulncheck
-# reads the Go vulnerability database as well. checks and gragas set Go up through
-# birdtable/.github's setup-go-lib, at a pinned commit: every run reads the module and build cache
-# it keeps, and only a dispatch of this workflow on main, at main's own commit, saves it, in the
-# step that ends each job, so no pull request's run can put anything in what main's runs read.
-# go-socket is one module, at the root; the modules under tools/ pin the developer tools and no
-# program imports them.
-#
-# Each job of this file holds 180 minutes, a cap on a runner a hang holds, and each step that runs
-# a tool holds 30 minutes, where only its own running time counts.
+# .github/workflows/test.yml: the go-lib preset, written by birdtable/ci tools/callers from this file's
+# earlier jobs. What each job does and every setting: birdtable/ci docs/go-lib.md
 name: test
-
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
-  workflow_dispatch:
-
-# One run per workflow and ref: a push to a pull request's branch cancels that ref's run still
-# going.
+    types: [labeled, ready_for_review, synchronize]
+  merge_group:
+  push:
+    branches: [main]
+# birdtable/ci's standard concurrency block, skein's: a newer run of a drain's ready pull request, or of
+# a pull request labelled ci:full, cancels the older one; no other run is ever cancelled, and each
+# group starts with this file's name. What it reads: birdtable/ci docs/own-ci.md
 concurrency:
   group: >-
-    ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
-    && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/drain-')
-    && !startsWith(github.head_ref, 'drain-') && !startsWith(github.ref, 'refs/tags/')
-    && !(github.event.action == 'synchronize' && github.event.pull_request.draft)
-    && github.workflow_ref || github.run_id }}
-  cancel-in-progress: true
-
+    ${{ github.event_name != 'pull_request' && format('test-{0}', github.run_id)
+    || startsWith(github.head_ref, 'drain-') && (github.event.pull_request.draft != true && github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && format('test-{0}', github.ref)
+    || !startsWith(github.head_ref, 'drain-') && contains(github.event.pull_request.labels.*.name, 'ci:full') && format('test-ci-full-{0}', github.ref)
+    || format('test-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (startsWith(github.head_ref, 'drain-') || contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
 permissions:
   contents: read
-
 jobs:
-  # go test on each system, and nothing else: the one job that needs the system it tests, every
-  # system on every run. race legs runs each system's one test
-  # job under -race, but on windows/arm64, where Go has no race detector. api and gragas are off:
-  # the checks job's api member holds the API, and the gragas job is red on a finding. go-lib's
-  # golangci-lint reports from .golangci.yml's new-from-rev, as the lint member does.
   ci:
-    uses: birdtable/ci/.github/workflows/go-lib.yml@469dd91c8b5c4a27d2b87b4fee4e77bbfbfc0a43 # main
+    if: ${{ !github.event.repository.private && (github.event_name == 'merge_group' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:full') || startsWith(github.head_ref, 'drain-') && github.event.pull_request.draft != true && github.event.action != 'synchronize')) }}
+    uses: birdtable/ci/.github/workflows/go-lib.yml@b0a3eac1f2484b760ac8364fcdf3f4c7068824db # main
     with:
       select: module
       os-pr: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]'
@@ -74,17 +38,14 @@ jobs:
       extra-checks: '[{"task":"ci-checks","paths":["**"]}]'
       draft: full
       lint-new-from-rev: 17b7ede556bae1a295430fc0e11e93fe442d5b87
-
-  # The one check of this workflow that main's rules require, beside public-text: it runs whatever
-  # happened to the others and is red unless every one of them is green. A new job of this workflow
-  # joins needs.
   verdict:
-    if: ${{ always() }}
+    if: ${{ !github.event.repository.private && always() && github.event_name != 'push' }}
     needs: [ci]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: birdtable/ci/actions/verdict@469dd91c8b5c4a27d2b87b4fee4e77bbfbfc0a43 # main
+      # A commit of birdtable/ci's main, which Dependabot moves on.
+      - uses: birdtable/ci/actions/verdict@b0a3eac1f2484b760ac8364fcdf3f4c7068824db # main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true
