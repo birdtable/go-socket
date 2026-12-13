@@ -56,7 +56,7 @@ jobs:
   # the checks job's api member holds the API, and the gragas job is red on a finding. go-lib's
   # golangci-lint reports from .golangci.yml's new-from-rev, as the lint member does.
   ci:
-    uses: birdtable/ci/.github/workflows/go-lib.yml@91691dc218fbd333e3d720037beba0a3f2890bd8 # main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@469dd91c8b5c4a27d2b87b4fee4e77bbfbfc0a43 # main
     with:
       select: module
       os-pr: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]'
@@ -82,7 +82,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - uses: birdtable/ci/actions/verdict@91691dc218fbd333e3d720037beba0a3f2890bd8 # main
+      - uses: birdtable/ci/actions/verdict@469dd91c8b5c4a27d2b87b4fee4e77bbfbfc0a43 # main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true
