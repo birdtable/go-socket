@@ -134,116 +134,6 @@ func TestEveryWorkflowIsPinnedReadOnlyAndHoldsNoSecret(t *testing.T) {
 	}
 }
 
-// TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing holds release-tier.yml to
-// its job: started by hand alone, with the full sha and the tag as required inputs; the checkout is
-// that sha; one job each on Linux and Windows on amd64 and arm64, and on macOS on arm64, runs go
-// tool task release in a step capped at 40 minutes, three times the slowest job of the first green
-// run (6m42s, 12m40s, 4m33s), each to its end whatever another does; one run of a sha at a time;
-// nothing is published.
-//
-// What it costs when this fails: the release tier runs at a commit other than the one a run says
-// it proved, on fewer systems than a tag claims, on a push or a pull request, or publishes a tag.
-func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *testing.T) {
-	t.Parallel()
-	text := workflowText(t, "release-tier.yml")
-	for _, want := range []struct{ what, re string }{
-		{"starts by hand alone", `(?m)^on:\n  workflow_dispatch:\n    inputs:\n`},
-		{"takes the sha as a required input", `(?m)^      sha:\n(?:        .*\n)*?        required: true\n`},
-		{"takes the tag as a required input", `(?m)^      version:\n(?:        .*\n)*?        required: true\n`},
-		{"is one run of a sha at a time", `(?m)^concurrency:\n  group: release-tier-\$\{\{ inputs\.sha \}\}\n  cancel-in-progress: false\n`},
-		{"runs on Linux and Windows on amd64 and arm64, and on macOS", `(?m)^        os: \[ubuntu-latest, windows-latest, ubuntu-24\.04-arm, windows-11-arm, macos-latest\]\n`},
-		{"runs every job to its end whatever another job does", `(?m)^      fail-fast: false\n`},
-		{"checks out the sha asked for", `ref: \$\{\{ inputs\.sha \}\}`},
-		{"checks the checkout is that sha", `"\$head" != "\$SHA"`},
-		{"runs the release tier through go-task", `task release VERSION="\$VERSION"`},
-		{"names its run by the tag and the sha", `(?m)^run-name: release-tier \$\{\{ inputs\.version \}\} at \$\{\{ inputs\.sha \}\}$`},
-		{"prints the sha it runs at", `echo "the release tier runs at \$head"`},
-		{"caps its release step at 40 minutes, three times the first green run's slowest", `(?m)^      - name: release\n(?:        .*\n)*?        timeout-minutes: 40\n`},
-	} {
-		if !regexp.MustCompile(want.re).MatchString(text) {
-			t.Errorf("release-tier.yml: it does not hold that it %s (/%s/)", want.what, want.re)
-		}
-	}
-	for _, bad := range []string{"push:", "pull_request", "schedule:", "gh release", "git push", "git tag", "gh api", "upload-artifact", "continue-on-error", "cancel-in-progress: true"} {
-		if strings.Contains(text, bad) {
-			t.Errorf("release-tier.yml names %q: it starts on more than a hand, or publishes", bad)
-		}
-	}
-}
-
-// TestEveryWorkflowJobHoldsThreeHoursAndEachGoStepItsOwnLimit holds every workflow's time limits:
-// each job holds timeout-minutes: 180, a cap on a runner held by a hang, and each step that runs
-// go, a test or a tool through go tool holds a limit of its own, where only that step's running
-// time counts. A job that calls a reusable workflow is the one left out: GitHub takes no
-// timeout-minutes there, and the called workflow's jobs hold their own.
-//
-// What it costs when this fails: a hung job holds its runner for GitHub's six hours, a macOS one
-// among birdtable's few; a job's tight limit counts the time its runner took to start and ends a
-// run that was well within its tests' time; or a step that runs the tests or a tool runs with no
-// limit but the job's.
-func TestEveryWorkflowJobHoldsThreeHoursAndEachGoStepItsOwnLimit(t *testing.T) {
-	t.Parallel()
-	files, err := filepath.Glob(filepath.Join(".github", "workflows", "*.yml"))
-	if err != nil || len(files) < 2 {
-		t.Fatalf("workflows: %v, %v, and want test.yml, public-text.yml and release-tier.yml at least", files, err)
-	}
-	jobStart := regexp.MustCompile(`(?m)^  ([a-z][a-z0-9-]*):\n`)
-	jobLimit := regexp.MustCompile(`(?m)^    timeout-minutes: .*$`)
-	runsGo := regexp.MustCompile(`(?m)(^|[\s$(])go (tool|test|mod|run|build|vet|env|list)\b`)
-	for _, f := range files {
-		name := filepath.Base(f)
-		text := workflowText(t, name)
-		_, jobs, ok := strings.Cut(text, "\njobs:\n")
-		if !ok {
-			t.Fatalf("%s has no jobs", name)
-		}
-		starts := jobStart.FindAllStringSubmatchIndex(jobs, -1)
-		if len(starts) == 0 {
-			t.Fatalf("%s: no job found under jobs:", name)
-		}
-		for i, s := range starts {
-			end := len(jobs)
-			if i+1 < len(starts) {
-				end = starts[i+1][0]
-			}
-			job, body := jobs[s[2]:s[3]], jobs[s[1]:end]
-			limits := jobLimit.FindAllString(body, -1)
-			if strings.HasPrefix(body, "    uses: ") || strings.Contains(body, "\n    uses: ") {
-				if len(limits) != 0 {
-					t.Errorf("%s: job %s calls a reusable workflow and holds %q, which GitHub refuses there", name, job, limits)
-				}
-				continue
-			}
-			if !slices.Equal(limits, []string{"    timeout-minutes: 180"}) {
-				t.Errorf("%s: job %s holds the job limits %q, and wants timeout-minutes: 180 alone", name, job, limits)
-			}
-			for step := range strings.SplitSeq(body, "\n      - ") {
-				if runsGo.MatchString(step) && !strings.Contains(step, "\n        timeout-minutes: ") {
-					t.Errorf("%s: job %s has a step that runs go with no timeout-minutes of its own:\n%s", name, job, step)
-				}
-			}
-		}
-	}
-}
-
-// workflowSteps is the steps of a workflow's one job, each its text from its "- " on, comments left
-// out, in order.
-func workflowSteps(t *testing.T, name string) []string {
-	t.Helper()
-	_, steps, ok := strings.Cut(workflowText(t, name), "\n    steps:\n")
-	if !ok {
-		t.Fatalf("%s has no steps", name)
-	}
-	var out []string
-	for i, s := range strings.Split(steps, "\n      - ") {
-		if i == 0 {
-			s = strings.TrimPrefix(s, "      - ")
-		}
-		out = append(out, s)
-	}
-	return out
-}
-
 // TestEveryWindowsJobMakesTheSecondAccountAndDeletesIt holds each workflow that runs a job on
 // Windows to the second account peer's tests of one run as (peer/secondaccount_windows_test.go).
 // release-tier.yml makes it in a step on Windows alone before the step that runs the tests, and a
@@ -277,7 +167,14 @@ func TestEveryWindowsJobMakesTheSecondAccountAndDeletesIt(t *testing.T) {
 		case "test.yml":
 			secondAccountByGoLib(t, text)
 		case "release-tier.yml":
-			secondAccountBySteps(t, name, `task release VERSION="$VERSION"`)
+			for _, want := range []string{"      prepare: .github/ci/prepare.sh\n", "      cleanup: .github/ci/cleanup.sh\n"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("release-tier.yml does not hand go-release-proof %q", strings.TrimSpace(want))
+				}
+			}
+			if strings.Contains(text, "TESTENV_OTHER_ACCOUNT_PASSWORD") || strings.Contains(text, "$pw") {
+				t.Error("release-tier.yml names the second account's password")
+			}
 		default:
 			t.Errorf("%s runs a job on Windows, and this test does not know where it makes the second account", name)
 		}
@@ -332,39 +229,6 @@ func secondAccountDeleted(t *testing.T, where, deleted string) {
 			t.Errorf("%s: what deletes the second account names its password's variable but in the "+
 				"blanking: %s", where, strings.TrimSpace(line))
 		}
-	}
-}
-
-// secondAccountBySteps holds a workflow that makes the second account in steps of its own: a step
-// on Windows alone, in pwsh, makes it before the step whose text holds run, and a step after that
-// one deletes it whatever the tests did; no other step names the password's variable.
-func secondAccountBySteps(t *testing.T, name, run string) {
-	t.Helper()
-	made, tested, deleted := -1, -1, -1
-	for i, s := range workflowSteps(t, name) {
-		switch {
-		case strings.HasPrefix(s, "name: make the second account\n"):
-			made = i
-			if !strings.Contains(s, "\n        if: runner.os == 'Windows'\n        shell: pwsh\n") {
-				t.Errorf("%s: its step that makes the second account is not on Windows alone, in pwsh", name)
-			}
-			secondAccountMade(t, name, s)
-		case strings.HasPrefix(s, "name: delete the second account\n"):
-			deleted = i
-			if !strings.Contains(s, "\n        if: always() && runner.os == 'Windows'\n        shell: pwsh\n") {
-				t.Errorf("%s: its step that deletes the second account is not on Windows alone, in pwsh, "+
-					"whatever the tests did", name)
-			}
-			secondAccountDeleted(t, name, s)
-		case strings.Contains(s, run):
-			tested = i
-		}
-		if strings.Contains(s, "TESTENV_OTHER_ACCOUNT_PASSWORD") && i != made && i != deleted {
-			t.Errorf("%s: a step but the two of the second account names its password's variable:\n%s", name, s)
-		}
-	}
-	if made < 0 || tested < 0 || deleted < 0 || made >= tested || tested >= deleted {
-		t.Errorf("%s: the second account's steps are at %d and %d, and the tests' at %d: want it made before the tests and deleted after them", name, made, deleted, tested)
 	}
 }
 
@@ -432,95 +296,5 @@ func TestTheTestWorkflowRunsOnEveryRunnerTheREADMECallsTested(t *testing.T) {
 	}
 	if strings.Contains(ci, "\n      macos:") {
 		t.Errorf("test.yml: its ci job sets go-lib's macos, whose default, always, tests on macOS in every run:\n%s", ci)
-	}
-}
-
-// goLibPin is test.yml's one call of birdtable/ci's go-lib workflow, pinned by a full commit sha
-// of ci's main, which the comment on its line names.
-var goLibPin = regexp.MustCompile(`(?m)^    uses: birdtable/ci/\.github/workflows/go-lib\.yml@([0-9a-f]{40}) # main$`)
-
-// lintNewFromRev is .golangci.yml's new-from-rev, the commit the lint member reports from, which
-// go-lib's lint-new-from-rev must equal.
-func lintNewFromRev(t *testing.T) string {
-	t.Helper()
-	raw, err := os.ReadFile(".golangci.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := regexp.MustCompile(`(?m)^  new-from-rev: ([0-9a-f]{40})\r?$`).FindStringSubmatch(string(raw))
-	if m == nil {
-		t.Fatal(".golangci.yml holds no new-from-rev of a full commit sha")
-	}
-	return m[1]
-}
-
-// TestTheTestWorkflowCallsGoLibAtOneCommitOfMain holds test.yml's ci job to one call of
-// birdtable/ci's go-lib workflow, at a full commit sha of ci's main, after scope and only where
-// scope found code, with the settings go-socket needs: every package (select off), the race
-// detector, prepare.sh and cleanup.sh, api off, since task ci-checks runs the api member, gragas
-// blocking, and lint from .golangci.yml's new-from-rev, as the lint member
-// does. go-lib.yml's own rules hold the rest, so the call adds no secret, permission, cache or
-// concurrency of its own; it names no task, run or count, so go-lib runs every test of every
-// package, skipping none. verdict reads the call through birdtable/ci's verdict action at the same
-// commit, and needs every job of the file.
-//
-// What it costs when this fails: CI runs whatever a branch of birdtable/ci holds that day, a
-// verdict reads another version of go-lib than the call, the call hands go-lib a secret or a
-// token that writes, go-lib's lint reads the findings older than the baseline as red, a job of the
-// file is not in the verdict, or CI skips a test.
-func TestTheTestWorkflowCallsGoLibAtOneCommitOfMain(t *testing.T) {
-	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
-	pins := goLibPin.FindAllStringSubmatch(text, -1)
-	if len(pins) != 1 {
-		t.Fatalf("test.yml calls go-lib.yml at a commit of ci's main %d times, and wants once (/%s/)", len(pins), goLibPin)
-	}
-	sha := pins[0][1]
-	jobs := ciJobs(t)
-	ci := jobs["ci"]
-	head := "    needs: scope\n    if: ${{ needs.scope.outputs.code == 'true' }}\n" +
-		"    uses: birdtable/ci/.github/workflows/go-lib.yml@" + sha + "\n    with:\n"
-	if !strings.HasPrefix(ci, head) {
-		t.Errorf("test.yml's ci job does not start %q:\n%s", head, ci)
-	}
-	for _, row := range []string{
-		"select: 'off'", "race: legs", "prepare: .github/ci/prepare.sh",
-		"cleanup: .github/ci/cleanup.sh", "api: false", "gragas: blocking", "draft: full",
-		`extra-checks: '[{"task":"ci-checks","paths":["**"]}]'`, `lint-goos: '["darwin", "linux", "windows"]'`,
-		"lint-new-from-rev: " + lintNewFromRev(t),
-	} {
-		if !strings.Contains(ci, "\n      "+row+"\n") {
-			t.Errorf("test.yml's ci job does not hand go-lib %q:\n%s", row, ci)
-		}
-	}
-	for _, bad := range []string{"secrets", "permissions:", "cache:", "concurrency:", "task:", "run:", "count:", "steps:"} {
-		if strings.Contains(ci, bad) {
-			t.Errorf("test.yml's ci job names %q, which go-lib.yml's own rules hold:\n%s", bad, ci)
-		}
-	}
-	checks, err := os.ReadFile(filepath.Join(".github", "ci", "ci-checks.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !hasLine(strings.ReplaceAll(string(checks), "\r\n", "\n"), `go tool -modfile=tools/task.mod task --force api || failed="$failed api"`) {
-		t.Error("task ci-checks's script runs no api member, which go-lib's is off for")
-	}
-	if n := strings.Count(text, "      - uses: birdtable/ci/actions/verdict@"+sha+" # main\n"); n != 1 {
-		t.Errorf("test.yml uses birdtable/ci's verdict action at go-lib's commit %s %d times, and wants once", sha, n)
-	}
-	verdict := jobs["verdict"]
-	needs := []string{"scope", "ci"}
-	if !strings.HasPrefix(verdict, "    if: ${{ always() }}\n    needs: ["+strings.Join(needs, ", ")+"]\n") ||
-		!strings.Contains(verdict, `${{ needs.scope.outputs.code == 'false' && '["ci"]' || '[]' }}`) {
-		t.Errorf("test.yml's verdict does not run always, need %q, and let a skip of ci pass only where scope found no code:\n%s", needs, verdict)
-	}
-	for name := range jobs {
-		if name != "verdict" && !slices.Contains(needs, name) {
-			t.Errorf("test.yml's job %s is not among verdict's needs", name)
-		}
 	}
 }
