@@ -1,0 +1,48 @@
+# .github/workflows/daily.yml: the go-nightly preset, as go-files' daily.yml calls it, on test.yml's
+# runners and settings, with the fuzz target (caller's FuzzTailscaleServe) run for fuzztime each
+# night. It has no report job: that job asks to write issues, which this repository's workflows never
+# do (workflows_test.go), so its lead reads the last run. What each job does and every setting:
+# birdtable/ci docs/go-nightly.md
+name: daily
+on:
+  schedule:
+    - cron: '47 6 * * *'
+  workflow_dispatch:
+# birdtable/ci's standard concurrency block, skein's: a newer run of a drain's ready pull request, or of
+# a pull request labelled ci:full, cancels the older one; no other run is ever cancelled, and each
+# group starts with this file's name. What it reads: birdtable/ci docs/own-ci.md
+concurrency:
+  group: >-
+    ${{ github.event_name != 'pull_request' && github.ref_type == 'tag' && format('daily-release-{0}', github.ref_name)
+    || github.event_name != 'pull_request' && format('daily-{0}', github.run_id)
+    || github.event.action == 'labeled' && !contains(fromJSON('["ci:full","ci:os","ci:race-all"]'), github.event.label.name) && format('daily-label-{0}', github.run_id)
+    || github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.body && format('daily-unread-{0}', github.run_id)
+    || startsWith(github.head_ref, 'drain-') && (github.event.pull_request.draft != true && github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && format('daily-{0}', github.ref)
+    || !startsWith(github.head_ref, 'drain-') && contains(github.event.pull_request.labels.*.name, 'ci:full') && format('daily-ci-full-{0}', github.ref)
+    || format('daily-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (startsWith(github.head_ref, 'drain-') || contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  nightly:
+    uses: birdtable/ci/.github/workflows/go-nightly.yml@4fd87015dc8c24fac38f2cf29ba79f15dc496982 # main
+    with:
+      fetch-depth: 0
+      prepare: .github/ci/prepare.sh
+      cleanup: .github/ci/cleanup.sh
+      os-pr: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]'
+      os-extra: '["macos-latest", "macos-26-intel"]'
+      race: legs
+      vuln-goos: '["darwin", "linux", "windows"]'
+      count: '3'
+      fuzztime: 3m
+  verdict:
+    if: always()
+    needs: nightly
+    runs-on: ubuntu-latest
+    steps:
+      - uses: birdtable/ci/actions/verdict@4fd87015dc8c24fac38f2cf29ba79f15dc496982 # main
+        with:
+          needs: ${{ toJSON(needs) }}
+          proof: true

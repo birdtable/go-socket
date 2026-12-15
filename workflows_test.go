@@ -181,7 +181,8 @@ func TestTheSecretGuardLetsThroughPublicTextsNamesAlone(t *testing.T) {
 // step after that one deletes it on every path and blanks its password. test.yml's ci job hands
 // go-lib.yml .github/ci/prepare.sh and .github/ci/cleanup.sh, which go-lib runs before its tests
 // and after them on every path, and on Windows alone those run .github/ci/second-account.ps1's
-// make and delete. The password is masked before its first use, and named on five lines alone:
+// make and delete. daily.yml's nightly job hands go-nightly.yml the same two files, which it runs
+// as go-lib does. The password is masked before its first use, and named on five lines alone:
 // its making from a random source in two, under 100 characters each, its mask, net user's add,
 // and the line that hands it to the steps after through GITHUB_ENV; nothing else names it, or
 // the variable that holds it, but the delete's blanking. A workflow on Windows that this test
@@ -208,20 +209,33 @@ func TestEveryWindowsJobMakesTheSecondAccountAndDeletesIt(t *testing.T) {
 		case "test.yml":
 			secondAccountByGoLib(t, text)
 		case "release-tier.yml":
-			for _, want := range []string{"      prepare: .github/ci/prepare.sh\n", "      cleanup: .github/ci/cleanup.sh\n"} {
-				if !strings.Contains(text, want) {
-					t.Errorf("release-tier.yml does not hand go-release-proof %q", strings.TrimSpace(want))
-				}
+			secondAccountByCall(t, name, "go-release-proof", text)
+		case "daily.yml":
+			if !strings.Contains(text, "\n    uses: birdtable/ci/.github/workflows/go-nightly.yml@") {
+				t.Error("daily.yml's nightly job does not call go-nightly.yml")
 			}
-			if strings.Contains(text, "TESTENV_OTHER_ACCOUNT_PASSWORD") || strings.Contains(text, "$pw") {
-				t.Error("release-tier.yml names the second account's password")
-			}
+			secondAccountByCall(t, name, "go-nightly", text)
 		default:
 			t.Errorf("%s runs a job on Windows, and this test does not know where it makes the second account", name)
 		}
 	}
-	if windows != 2 {
-		t.Errorf("%d workflows run a job on Windows, and want the 2 this test knows", windows)
+	if windows != 3 {
+		t.Errorf("%d workflows run a job on Windows, and want the 3 this test knows", windows)
+	}
+}
+
+// secondAccountByCall fails t unless text, the workflow name, hands the workflow it calls
+// .github/ci/prepare.sh and .github/ci/cleanup.sh, and names neither the second account's password
+// nor its variable. secondAccountByGoLib holds the two scripts themselves, through test.yml.
+func secondAccountByCall(t *testing.T, name, called, text string) {
+	t.Helper()
+	for _, want := range []string{"      prepare: .github/ci/prepare.sh\n", "      cleanup: .github/ci/cleanup.sh\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%s does not hand %s %q", name, called, strings.TrimSpace(want))
+		}
+	}
+	if strings.Contains(text, "TESTENV_OTHER_ACCOUNT_PASSWORD") || strings.Contains(text, "$pw") {
+		t.Errorf("%s names the second account's password", name)
 	}
 }
 
