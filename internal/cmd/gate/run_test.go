@@ -321,7 +321,9 @@ func TestGoreleaseListsEveryTagButItsOwnVersion(t *testing.T) {
 	if got, want := strings.TrimSpace(string(out)), "example.com/Mod v0.1.0 v0.2.0"; got != want {
 		t.Errorf("go list -m -versions under the gorelease step's GOPROXY prints %q, and wants %q", got, want)
 	}
-	done()
+	if err := done(); err != nil {
+		t.Fatal(err)
+	}
 	if left, _ := os.ReadDir(dir); len(left) != 0 {
 		t.Errorf("done leaves %d entries of the file proxy in %s", len(left), dir)
 	}
