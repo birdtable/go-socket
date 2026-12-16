@@ -165,6 +165,82 @@ tasks:
           VERSION: '{{.VERSION}}'
       - size
 
+  # release-test, release-static and release-module are release's members in three parts, VERSION its
+  # tag, for the release tier's Windows and macOS jobs: CI holds every job to 10 minutes, and release
+  # whole took 617 s on windows-11-arm, 519 s on macos-latest and 417 s on windows-latest before the
+  # job's own setup (release-tier run 48511089750). The parts follow that run's long poles: the race
+  # tests in one, lint-release with the other checks that read the code in the second, and the build
+  # for each system with the module's checks in the third, so lint-release and systems, which each
+  # build for every system, do not share a runner. Between them they hold release-members' tasks,
+  # each once (TestTheReleasePartsAreExactlyReleasesMembers). Linux runs release whole.
+  release-test:
+    desc: "release's race tests, VERSION its tag: test-release and release-tests. One of the three parts of release."
+    requires:
+      vars: [VERSION]
+    cmds:
+      - task: version
+        vars:
+          VERSION: '{{.VERSION}}'
+      - cmd: rm -rf .task/pass
+      - task: release-test-members
+
+  release-test-members:
+    internal: true
+    deps:
+      - test-release
+      - release-tests
+
+  release-static:
+    desc: "release's checks that read the code, VERSION its tag: fmt, the Taskfile's tests, lint-release, the API, gorelease and the count. One of the three parts of release."
+    requires:
+      vars: [VERSION]
+    cmds:
+      - task: version
+        vars:
+          VERSION: '{{.VERSION}}'
+      - cmd: rm -rf .task/pass
+      - task: release-static-members
+        vars:
+          VERSION: '{{.VERSION}}'
+
+  release-static-members:
+    internal: true
+    deps:
+      - fmt
+      - taskfile
+      - lint-release
+      - api
+      - task: gorelease
+        vars:
+          VERSION: '{{.VERSION}}'
+      - size
+
+  release-module:
+    desc: "release's build for each system and its checks of the module, VERSION its tag: systems, tidy, verify, the vulnerabilities, the licenses, the secrets and the notes. One of the three parts of release."
+    requires:
+      vars: [VERSION]
+    cmds:
+      - task: version
+        vars:
+          VERSION: '{{.VERSION}}'
+      - cmd: rm -rf .task/pass
+      - task: release-module-members
+        vars:
+          VERSION: '{{.VERSION}}'
+
+  release-module-members:
+    internal: true
+    deps:
+      - systems
+      - tidy
+      - verify
+      - vuln
+      - licenses
+      - secrets
+      - task: changelog
+        vars:
+          VERSION: '{{.VERSION}}'
+
   # warm is the untimed step before a timed release run: it fills the Go cache with
   # what release builds, and runs no test and no tier. go list -export compiles each
   # package with its tests and their deps for every system lint reads, and links

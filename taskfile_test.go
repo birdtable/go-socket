@@ -3,6 +3,7 @@ package gosocket_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"go/parser"
 	"go/token"
@@ -1593,5 +1594,79 @@ func TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang(t *testing.T) {
 		if want := [3]string{c.goT, c.hatchT, c.taskT}; have != want {
 			t.Errorf("%s runs go test with -timeout=%s, hatch with --timeout %s and has the timeout: %s, and want %s, %s and %s, each under the next", c.task, have[0], have[1], have[2], want[0], want[1], want[2])
 		}
+	}
+}
+
+// TestTheReleasePartsAreExactlyReleasesMembers holds release-test, release-static and
+// release-module, the three parts the release tier runs on Windows and macOS, to release's
+// members: between them their members tasks name each task of release-members once, and nothing
+// else. Each part checks VERSION first and clears .task/pass, as release does. release-tier.yml
+// runs release whole on the two Linux runners and the three parts on windows-latest,
+// windows-11-arm and macos-latest, each under a timeout of 10 minutes, and no other task.
+//
+// What it costs when this fails: a member added to release runs on Linux alone, or a part runs a
+// check release does not, so the release tier on Windows and macOS proves a different tier from
+// the one release names; or a job runs past CI's 10-minute cap.
+func TestTheReleasePartsAreExactlyReleasesMembers(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := string(raw)
+	dep := regexp.MustCompile(`(?m)^      - (?:task: )?([a-z-]+)$`)
+	deps := func(task string) []string {
+		var names []string
+		for _, m := range dep.FindAllStringSubmatch(taskBlock(t, file, task), -1) {
+			names = append(names, m[1])
+		}
+		return names
+	}
+	release := deps("release-members")
+	if len(release) == 0 {
+		t.Fatal("release-members names no task")
+	}
+	parts := []string{"release-test", "release-static", "release-module"}
+	var split []string
+	for _, part := range parts {
+		members := deps(part + "-members")
+		if len(members) == 0 {
+			t.Errorf("%s-members names no task", part)
+		}
+		split = append(split, members...)
+		block := taskBlock(t, file, part)
+		for _, want := range []string{"      vars: [VERSION]\n", "      - task: version\n", "      - cmd: rm -rf .task/pass\n", "      - task: " + part + "-members\n"} {
+			if !strings.Contains(block, want) {
+				t.Errorf("%s does not hold %q:\n%s", part, strings.TrimSpace(want), block)
+			}
+		}
+	}
+	slices.Sort(release)
+	slices.Sort(split)
+	if !slices.Equal(release, split) {
+		t.Errorf("the parts' members are %v, and want release-members' %v, each once", split, release)
+	}
+
+	type check struct {
+		Task    string   `json:"task"`
+		Systems []string `json:"systems"`
+		Timeout int      `json:"timeout"`
+	}
+	m := regexp.MustCompile(`(?m)^      extra-checks: '(.+)'$`).FindStringSubmatch(workflowText(t, "release-tier.yml"))
+	if m == nil {
+		t.Fatal("release-tier.yml has no extra-checks line")
+	}
+	var checks []check
+	if err := json.Unmarshal([]byte(m[1]), &checks); err != nil {
+		t.Fatalf("release-tier.yml's extra-checks: %v", err)
+	}
+	linux := []string{"ubuntu-latest", "ubuntu-24.04-arm"}
+	others := []string{"windows-latest", "windows-11-arm", "macos-latest"}
+	want := []check{{"release", linux, 10}}
+	for _, part := range parts {
+		want = append(want, check{part, others, 10})
+	}
+	if !reflect.DeepEqual(checks, want) {
+		t.Errorf("release-tier.yml's extra-checks are %+v, and want %+v", checks, want)
 	}
 }
