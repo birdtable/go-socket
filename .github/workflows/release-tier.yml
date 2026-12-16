@@ -44,6 +44,8 @@ jobs:
       prepare: .github/ci/prepare.sh
       cleanup: .github/ci/cleanup.sh
       # CI holds every job to 10 minutes. Linux runs release whole; Windows and macOS run it in the
-      # Taskfile's three parts, which between them hold release's members (taskfile_test.go).
+      # Taskfile's three parts, which between them hold release's members but lint-release
+      # (taskfile_test.go). lint-release lints every GOOS, which answers the same on any host, so it
+      # runs on Linux alone, in release whole.
       extra-checks: '[{"task":"release", "systems":["ubuntu-latest", "ubuntu-24.04-arm"], "timeout":10}, {"task":"release-test", "systems":["windows-latest", "windows-11-arm", "macos-latest"], "timeout":10}, {"task":"release-static", "systems":["windows-latest", "windows-11-arm", "macos-latest"], "timeout":10}, {"task":"release-module", "systems":["windows-latest", "windows-11-arm", "macos-latest"], "timeout":10}]'
       proof-sources: 'batch,push,nightly,merge_group,label'

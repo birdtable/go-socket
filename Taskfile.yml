@@ -191,7 +191,7 @@ tasks:
       - release-tests
 
   release-static:
-    desc: "release's checks that read the code, VERSION its tag: fmt, the Taskfile's tests, lint-release, the API, gorelease and the count. One of the three parts of release."
+    desc: "release's checks that read the code, VERSION its tag: fmt, the Taskfile's tests, the API, gorelease and the count. One of the three parts of release; lint-release, a lint of every GOOS that answers the same on any host, runs in release whole on Linux alone."
     requires:
       vars: [VERSION]
     cmds:
@@ -208,7 +208,6 @@ tasks:
     deps:
       - fmt
       - taskfile
-      - lint-release
       - api
       - task: gorelease
         vars:
