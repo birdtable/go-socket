@@ -1599,14 +1599,17 @@ func TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang(t *testing.T) {
 
 // TestTheReleasePartsAreExactlyReleasesMembers holds release-test, release-static and
 // release-module, the three parts the release tier runs on Windows and macOS, to release's
-// members: between them their members tasks name each task of release-members once, and nothing
-// else. Each part checks VERSION first and clears .task/pass, as release does. release-tier.yml
-// runs release whole on the two Linux runners and the three parts on windows-latest,
-// windows-11-arm and macos-latest, each under a timeout of 10 minutes, and no other task.
+// members: between them their members tasks name each task of release-members once but
+// lint-release, and nothing else. lint-release lints every GOOS, which answers the same on any
+// host, so it runs on Linux alone, in release whole, and in no part. Each part checks VERSION
+// first and clears .task/pass, as release does. release-tier.yml runs release whole on the two
+// Linux runners and the three parts on windows-latest, windows-11-arm and macos-latest, each
+// under a timeout of 10 minutes, and no other task.
 //
 // What it costs when this fails: a member added to release runs on Linux alone, or a part runs a
 // check release does not, so the release tier on Windows and macOS proves a different tier from
-// the one release names; or a job runs past CI's 10-minute cap.
+// the one release names; or lint-release runs on Windows and macOS again, where release-static
+// ran past CI's 10-minute cap on macos-latest (run 49705939242), or another job runs past it.
 func TestTheReleasePartsAreExactlyReleasesMembers(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("Taskfile.yml")
@@ -1641,10 +1644,14 @@ func TestTheReleasePartsAreExactlyReleasesMembers(t *testing.T) {
 			}
 		}
 	}
+	if slices.Contains(split, "lint-release") {
+		t.Errorf("a part runs lint-release, which runs on Linux alone, in release whole")
+	}
+	split = append(split, "lint-release")
 	slices.Sort(release)
 	slices.Sort(split)
 	if !slices.Equal(release, split) {
-		t.Errorf("the parts' members are %v, and want release-members' %v, each once", split, release)
+		t.Errorf("the parts' members and lint-release are %v, and want release-members' %v, each once", split, release)
 	}
 
 	type check struct {

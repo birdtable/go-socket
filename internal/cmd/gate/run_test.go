@@ -266,3 +266,65 @@ func TestTheLastLineIsTailsOne(t *testing.T) {
 		}
 	}
 }
+
+// TestGoreleaseListsEveryTagButItsOwnVersion runs go list -m -versions, as gorelease asks for the
+// versions a module already has, under the GOPROXY the gorelease step hands it. Behind the file
+// proxy stands a second one in place of proxy.golang.org, which already lists VERSION and serves
+// the .info and .mod of each release go reads. It ends the chain, so nothing reaches the network.
+// go must list every v tag but VERSION, from the step's list and not the second proxy's, and fall
+// through to the second proxy for the rest. A capital letter in the module path is escaped as a
+// proxy names it, and done removes the step's proxy.
+//
+// What it costs when this fails: the release tier at a tag is red on gorelease's "version
+// already exists" whenever the proxy has seen the tag (go-socket v0.9.3, run 49705939242), or
+// gorelease cannot read the base release it compares against.
+func TestGoreleaseListsEveryTagButItsOwnVersion(t *testing.T) {
+	t.Parallel()
+	upstream := t.TempDir()
+	at := filepath.Join(upstream, "example.com", "!mod", "@v")
+	if err := os.MkdirAll(at, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"list":        "v0.1.0\nv0.2.0\nv0.2.1\n",
+		"v0.2.0.info": `{"Version":"v0.2.0","Time":"2026-01-01T00:00:00Z"}`,
+		"v0.2.0.mod":  "module example.com/Mod\n",
+		"v0.2.1.info": `{"Version":"v0.2.1","Time":"2026-02-01T00:00:00Z"}`,
+		"v0.2.1.mod":  "module example.com/Mod\n",
+	} {
+		if err := os.WriteFile(filepath.Join(at, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	up := filepath.ToSlash(upstream)
+	if !strings.HasPrefix(up, "/") {
+		up = "/" + up
+	}
+	dir := t.TempDir()
+	env, done, err := versionsAside(dir, "example.com/Mod", []string{"v0.1.0", "x1", "v0.2.0", "v0.2.1"}, "v0.2.1", "file://"+up)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod := t.TempDir()
+	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module t\n\ngo 1.22\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-m", "-versions", "example.com/Mod")
+	cmd.Dir = mod
+	// A module cache of its own: one that already holds the module's files answers before any proxy.
+	cmd.Env = append(os.Environ(), append(env, "GOMODCACHE="+t.TempDir(), "GOWORK=off",
+		"GOFLAGS=-mod=mod -modcacherw", "GOPRIVATE=", "GONOPROXY=", "GONOSUMDB=", "GOSUMDB=off")...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list -m -versions under %q: %v\n%s", env, err, out)
+	}
+	if got, want := strings.TrimSpace(string(out)), "example.com/Mod v0.1.0 v0.2.0"; got != want {
+		t.Errorf("go list -m -versions under the gorelease step's GOPROXY prints %q, and wants %q", got, want)
+	}
+	if err := done(); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Errorf("done leaves %d entries of the file proxy in %s", len(left), dir)
+	}
+}

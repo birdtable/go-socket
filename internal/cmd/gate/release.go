@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -115,7 +117,96 @@ func (g gate) gorelease(args []string) int {
 		fmt.Fprintf(g.stderr, "gorelease: git describe finds no v tag below %s from HEAD, though the repository has tags: a shallow clone, or a branch the tags are not on\n", v)
 		return 1
 	}
-	return g.code("gorelease", g.command(nil, append(prog, "-version="+v)...).Run())
+	env, done, err := g.ownTagAside(strings.Fields(tags), v)
+	if err != nil {
+		fmt.Fprintf(g.stderr, "gorelease: %v\n", err)
+		return 1
+	}
+	code := g.code("gorelease", g.command(env, append(prog, "-version="+v)...).Run())
+	if err := done(); err != nil {
+		fmt.Fprintf(g.stderr, "gorelease: %v\n", err)
+		return 1
+	}
+	return code
+}
+
+// ownTagAside is gorelease's GOPROXY with VERSION's own tag set aside. gorelease refuses a version
+// the module already has, and asks the proxy which it has (go list -m -versions): at the tag's own
+// release tier, the proxy may already list VERSION, and gorelease is red on the release it is
+// there to check. So the module's version list comes first from a file proxy that lists every v
+// tag but VERSION, and every other request falls through to the GOPROXY go already uses, so the
+// base release still comes from there. done removes the file proxy, and the step is red if it
+// cannot.
+func (g gate) ownTagAside(tags []string, v string) (env []string, done func() error, err error) {
+	mod, err := g.output("go", "list", "-m")
+	if err != nil {
+		return nil, nil, fmt.Errorf("go list -m: %w", err)
+	}
+	proxy, err := g.output("go", "env", "GOPROXY")
+	if err != nil {
+		return nil, nil, fmt.Errorf("go env GOPROXY: %w", err)
+	}
+	return versionsAside(os.TempDir(), strings.TrimSpace(mod), tags, v, strings.TrimSpace(proxy))
+}
+
+// versionsAside writes, in a new folder under dir, a file proxy whose version list for mod is
+// tags without v, and is the GOPROXY that reads it first and falls through to proxy.
+func versionsAside(dir, mod string, tags []string, v, proxy string) (env []string, done func() error, err error) {
+	if mod == "" || strings.ContainsAny(mod, " \n") {
+		return nil, nil, fmt.Errorf("go list -m names %q, not one module", mod)
+	}
+	if proxy == "" {
+		return nil, nil, errors.New("go env GOPROXY is empty, so no proxy to fall through to")
+	}
+	root, err := os.MkdirTemp(dir, "gorelease-proxy-")
+	if err != nil {
+		return nil, nil, fmt.Errorf("the file proxy's folder: %w", err)
+	}
+	done = func() error {
+		if err := os.RemoveAll(root); err != nil {
+			return fmt.Errorf("removing the file proxy: %w", err)
+		}
+		return nil
+	}
+	var versions strings.Builder
+	for _, t := range tags {
+		if t != v && strings.HasPrefix(t, "v") {
+			versions.WriteString(t + "\n")
+		}
+	}
+	if err := writeList(filepath.Join(root, filepath.FromSlash(escapePath(mod)), "@v"), versions.String()); err != nil {
+		return nil, nil, errors.Join(err, done())
+	}
+	path := filepath.ToSlash(root)
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path // a Windows path, C:/...
+	}
+	first := (&url.URL{Scheme: "file", Path: path}).String()
+	return []string{"GOPROXY=" + first + "," + proxy}, done, nil
+}
+
+// writeList writes versions as the list file in the proxy folder at.
+func writeList(at, versions string) error {
+	if err := os.MkdirAll(at, 0o700); err != nil {
+		return fmt.Errorf("the file proxy's folder: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(at, "list"), []byte(versions), 0o600); err != nil {
+		return fmt.Errorf("the file proxy's version list: %w", err)
+	}
+	return nil
+}
+
+// escapePath is a module path as a proxy names it: each capital letter as ! and its small letter.
+func escapePath(mod string) string {
+	var b strings.Builder
+	for _, r := range mod {
+		if 'A' <= r && r <= 'Z' {
+			b.WriteByte('!')
+			r += 'a' - 'A'
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // hasOther is whether tags holds a tag but v.
