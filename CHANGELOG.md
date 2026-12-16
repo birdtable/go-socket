@@ -13,6 +13,8 @@ v0.9.3 is a patch, and no call changes: no exported name is added, removed or mo
 ### Changed
 * For people working on go-socket: the release tier runs release whole on ubuntu-latest and ubuntu-24.04-arm, and on windows-latest, windows-11-arm and macos-latest in three parts, each its own job held to CI's 10-minute cap, where release whole had a timeout of 60 and took up to 617 s on windows-11-arm. release-test runs the race tests, test-release and release-tests. release-static runs the checks that read the code: fmt, taskfile, lint-release, api, gorelease and size. release-module runs the build for each system and the checks of the module: systems, tidy, verify, vuln, licenses, secrets and changelog. Each part checks the version and clears .task/pass as release does, and runs its members in parallel. A Taskfile test holds the three parts to release's members, each once, and the release tier's jobs to that layout, so a member added to release cannot be left out on Windows and macOS.
 
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs.
+
 ## v0.9.2 - 2026-12-09
 
 v0.9.2 is a patch, and no call changes. The README now says what each package is built on, and where go-socket is tested, in plain words. `listen`'s package doc names go-launchd, which it uses on macOS. The release's other changes are to tests and to CI, and no program that uses go-socket sees them.
