@@ -5,24 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"strings"
 	"syscall"
 
+	"github.com/birdtable/go-socket/internal/pipe"
 	"github.com/birdtable/go-socket/peer"
 )
 
-// pipePrefix starts every name of a named pipe on this machine.
-const pipePrefix = `\\.\pipe\`
-
-// check refuses addr, before any dial, when it is not \\.\pipe\ and then a name with no
-// separator in it that does not end in a dot or a space: Win32 drops a dot or a space from the
-// end of a path's last part, so \\.\pipe\svc. would open \\.\pipe\svc.
+// check refuses addr, before any dial, when it is not a pipe's name on this machine, as
+// pipe.IsName has it.
 func check(addr string) error {
-	if len(addr) <= len(pipePrefix) || !strings.EqualFold(addr[:len(pipePrefix)], pipePrefix) {
+	if _, ok := pipe.Cut(addr); !ok {
 		return fmt.Errorf(`the name does not start \\.\pipe\ and then a name: %w`, ErrAddress)
 	}
-	rest := addr[len(pipePrefix):]
-	if strings.ContainsAny(rest, `\/`) || strings.HasSuffix(rest, ".") || strings.HasSuffix(rest, " ") {
+	if !pipe.IsName(addr) {
 		return fmt.Errorf("the pipe's name holds a \\ or a /, or ends in a dot or a space: %w", ErrAddress)
 	}
 	return nil

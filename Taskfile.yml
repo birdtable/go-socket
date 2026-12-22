@@ -65,7 +65,7 @@ vars:
   BUILT: linux darwin windows freebsd
   # The tests of peer's that run as a second account, as the gate's -other flag that test and
   # test-release hand it: TestTheSecondAccountTestsAreLeftOutOffCIAlone finds the list here once.
-  SECOND_ACCOUNT: "-other 'TestASecondAccountThePipeDoesNotListIsRefusedAtTheDial|TestPeerOfAPipeIsASecondAccountsSIDBeforeAByteIsRead|TestPeerOfTheDiallingSideIsASecondAccountThatOwnsThePipe|TestASecondAccountsPipeIsErrPermissionThroughDialNeverErrNotRunning'"
+  SECOND_ACCOUNT: "-other 'TestASecondAccountThePipeDoesNotListIsRefusedAtTheDial|TestPeerOfAPipeIsASecondAccountsSIDBeforeAByteIsRead|TestPeerOfTheDiallingSideIsASecondAccountThatOwnsThePipe|TestASecondAccountsPipeIsErrPermissionThroughDialNeverErrNotRunning|TestASecondAccountPipeAccountsNamesConnectsAndMakesNoServerEnd|TestASecondAccountPipeAccountsDoesNotNameIsRefusedAtTheDial'"
   LINT: go tool -modfile=tools/golangci-lint.mod golangci-lint
   LINT_BUILT: go tool -modfile=tools/golangci-lint.mod -n golangci-lint
   GITLEAKS: go tool -modfile=tools/gitleaks.mod gitleaks

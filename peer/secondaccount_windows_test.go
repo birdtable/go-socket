@@ -23,7 +23,7 @@ import (
 // SeAssignPrimaryTokenPrivilege for CreateProcessAsUser. The variables below, in the child's
 // environment alone, make that process the child (secondAccountChild), which runs no test.
 const (
-	// childModeVar is what the child does: dialMode or listenMode.
+	// childModeVar is what the child does: dialMode, visitMode or listenMode.
 	childModeVar = "GO_SOCKET_PEER_SECOND_ACCOUNT_CHILD"
 	// childPipeVar is the pipe the child dials, or makes.
 	childPipeVar = "GO_SOCKET_PEER_SECOND_ACCOUNT_PIPE"
@@ -48,6 +48,9 @@ const childEndBound = time.Minute
 const (
 	// dialMode dials childPipeVar with DialPipe and reads until the parent closes its end.
 	dialMode = "dial"
+	// visitMode is dialMode, and once connected asks for a server end of childPipeVar too
+	// (serverEnd), before it reads.
+	visitMode = "visit"
 	// listenMode makes childPipeVar with ListenPipe listing childSIDVar alone, dials
 	// childReadyVar to say so, accepts one connection, checks PeerOf names childSIDVar on it,
 	// writes one byte to say it took the connection, and reads until the parent closes its end.
@@ -65,6 +68,8 @@ const (
 	childFailed = 9
 	// childMute: the child failed, and could not write why.
 	childMute = 10
+	// childMadeEnd: in visitMode, the child was served and made a server end of the pipe.
+	childMadeEnd = 11
 )
 
 // createProcessWithLogon is advapi32's CreateProcessWithLogonW, which x/sys/windows v0.50.0 does
@@ -99,11 +104,13 @@ func secondAccountChild(start []string) (code int, done bool, err error) {
 	defer cancel()
 	switch mode {
 	case dialMode:
-		code, err = childDial(ctx, env[childPipeVar], step)
+		code, err = childDial(ctx, env[childPipeVar], false, step)
+	case visitMode:
+		code, err = childDial(ctx, env[childPipeVar], true, step)
 	case listenMode:
 		code, err = childListen(ctx, env[childPipeVar], env[childReadyVar], env[childSIDVar], step)
 	default:
-		err = fmt.Errorf("%s is %q, and wants %s or %s", childModeVar, mode, dialMode, listenMode)
+		err = fmt.Errorf("%s is %q, and wants %s, %s or %s", childModeVar, mode, dialMode, visitMode, listenMode)
 	}
 	if err != nil {
 		if werr := note(said, "failed: "+err.Error()); werr != nil {
@@ -129,9 +136,11 @@ func note(path, line string) error {
 }
 
 // childDial is dialMode: childRefused when DialPipe is refused with ERROR_ACCESS_DENIED, and
-// childServed once a pipe it reached is closed at the other end. It writes nothing to the pipe,
-// and each step to step.
-func childDial(ctx context.Context, name string, step func(string)) (int, error) {
+// childServed once a pipe it reached is closed at the other end. With tryEnd it is visitMode: once
+// connected it asks for a server end of the pipe, and ends with childMadeEnd where it got one and
+// childServed where that was refused with STATUS_ACCESS_DENIED. It writes nothing to the pipe, and
+// each step to step.
+func childDial(ctx context.Context, name string, tryEnd bool, step func(string)) (int, error) {
 	step("dialling " + name)
 	c, err := DialPipe(ctx, name)
 	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
@@ -142,11 +151,21 @@ func childDial(ctx context.Context, name string, step func(string)) (int, error)
 		return 0, fmt.Errorf("DialPipe %s: %w", name, err)
 	}
 	defer c.Close()
+	served := childServed
+	if tryEnd {
+		step("dialled; asking for a server end of the pipe")
+		switch err := serverEnd(name); {
+		case err == nil:
+			served = childMadeEnd
+		case !errors.Is(err, windows.STATUS_ACCESS_DENIED):
+			return 0, fmt.Errorf("a server end of %s: %w, want it made or access denied", name, err)
+		}
+	}
 	step("dialled; reading until the other end closes")
 	if err := readToEnd(ctx, c); err != nil {
 		return 0, err
 	}
-	return childServed, nil
+	return served, nil
 }
 
 // readToEnd reads c until the other end closes it, and fails once ctx ends first, when it closes
@@ -465,6 +484,8 @@ func (c *child) result(code uint32) string {
 		return "was served and ended"
 	case childRefused:
 		return "was refused at the dial with ERROR_ACCESS_DENIED"
+	case childMadeEnd:
+		return "was served, and made a server end of the pipe"
 	case childFailed:
 		said, err := os.ReadFile(c.said)
 		if err != nil {

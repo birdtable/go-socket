@@ -15,15 +15,17 @@ import (
 	"syscall"
 
 	winio "github.com/Microsoft/go-winio"
+
+	"github.com/birdtable/go-socket/internal/pipe"
 )
 
 // pipePrefix is where every pipe name Listen takes starts: a pipe on this
 // machine.
-const pipePrefix = `\\.\pipe\`
+const pipePrefix = pipe.Prefix
 
-// listen is Listen's options as given. A pipe takes none of them: each is
-// kept so that unixAlone refuses it by name, and the pipe is made in one
-// call, with nothing between for a test seam to look at.
+// listen is Listen's options as given. A pipe takes PipeAccounts alone: each
+// of a socket's is kept so that unixAlone refuses it by name, and the pipe is
+// made in one call, with nothing between for a test seam to look at.
 type listen struct {
 	mode os.FileMode
 	// modeSet says SocketMode was given, whatever the mode: the default
@@ -35,6 +37,9 @@ type listen struct {
 	loopback bool
 	// lookup is a test seam, a pointer so that listen stays comparable, as it was.
 	lookup *lookupFunc
+	// accounts is the SIDs PipeAccounts gave, nil where it was not given, and
+	// a pointer as lookup is one.
+	accounts *[]string
 }
 
 // listenLocal is a named pipe of the program's own at the name addr, by
@@ -51,7 +56,7 @@ func listenLocal(_ context.Context, addr string, o listen) (net.Listener, error)
 	if err != nil {
 		return nil, fmt.Errorf("the account the pipe is given to: %w", err)
 	}
-	sddl, err := pipeSDDL(u.Uid)
+	sddl, err := descriptor(u.Uid, o.accounts)
 	if err != nil {
 		return nil, err
 	}
@@ -139,17 +144,17 @@ func noPipeAt(name string) (bool, error) {
 // not name.
 const errorPipeBusy syscall.Errno = 231
 
-// pipeName refuses a name that is not \\.\pipe\ and then a name with no
-// separator in it, and a name that ends in a dot or a space: Win32 drops
-// those from the last part of a path, so \\.\pipe\svc. would open
-// \\.\pipe\svc, and . or .. alone would resolve out of \\.\pipe\. A path is
-// refused the same way, since a Unix socket is not what Listen makes here.
+// isPipe is IsPipe on Windows: a pipe's name on this machine, as pipe.IsName has
+// it, with no NUL in it, which no name handed to Windows may hold.
+func isPipe(addr string) bool { return pipe.IsName(addr) && !strings.Contains(addr, "\x00") }
+
+// pipeName refuses a name IsPipe says is not a pipe's. A path is refused the
+// same way, since a Unix socket is not what Listen makes here.
 func pipeName(name string) error {
-	if len(name) <= len(pipePrefix) || !strings.EqualFold(name[:len(pipePrefix)], pipePrefix) {
+	if _, ok := pipe.Cut(name); !ok {
 		return fmt.Errorf(`%q: on Windows Listen takes a pipe's name, \\.\pipe\ and then a name, and no path: %w`, name, ErrPipeName)
 	}
-	rest := name[len(pipePrefix):]
-	if strings.ContainsAny(rest, `\/`) || strings.HasSuffix(rest, ".") || strings.HasSuffix(rest, " ") {
+	if !isPipe(name) {
 		return fmt.Errorf("%q: %w", name, ErrPipeName)
 	}
 	return nil
@@ -186,6 +191,27 @@ func unixAlone(o listen) error {
 		errs = append(errs, fmt.Errorf("ReplaceEvenIfBusy: a pipe leaves no file to replace: %w", errors.ErrUnsupported))
 	}
 	return errors.Join(errs...)
+}
+
+// descriptor is what the pipe is made with: pipeSDDL's owner and access list
+// for the account sid, and nothing else where PipeAccounts was not given;
+// after them, one entry for each SID it named, by the one screen and with the
+// rights peer.ListenPipe's have (pipe.Entries), which hold no making of a
+// server end. The account's own entry holds that right, so it is never the
+// one another account gets.
+func descriptor(sid string, accounts *[]string) (string, error) {
+	own, err := pipeSDDL(sid)
+	if err != nil || accounts == nil {
+		return own, err
+	}
+	if len(*accounts) == 0 {
+		return "", fmt.Errorf("PipeAccounts was given no SID: %w", fs.ErrInvalid)
+	}
+	named, err := pipe.Entries(*accounts)
+	if err != nil {
+		return "", fmt.Errorf("PipeAccounts: %w (%w)", err, fs.ErrInvalid)
+	}
+	return own + named, nil
 }
 
 // pipeSDDL is the pipe's owner and access list: the account sid owns it, so

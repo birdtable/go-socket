@@ -207,6 +207,19 @@ On Windows, `Listen(ctx, name)` serves a go-winio named pipe in place of a Unix 
   Administrators) and may read and write it and make its next server end; SYSTEM may do
   anything; nothing is inherited (`O:<sid>D:P(A;;GA;;;SY)(A;;FRFW;;;<sid>)`). The kernel refuses
   everyone else at the dial.
+- **`PipeAccounts(sids...)` lets other accounts in**, a service's own among them: each SID adds
+  one entry after those two, `(A;;0x12008b;;;<sid>)`, to read and write the pipe and read its
+  owner, as `peer.ListenPipe` gives one. It dials with `peer.DialPipe` or `dial.Local`: go-winio's
+  own `DialPipe` asks for `GENERIC_WRITE`, which on a pipe asks to make a server end, and is refused.
+  It may not make a server end, so no account named can serve the name and take a client while the
+  program listens, and only then: before it starts, and once it has gone, any account may make a
+  pipe of that name, and a dial reaches it. **So a named account checks, before it sends anything,**
+  that `peer.PeerOf` on its connection, which there is the pipe's owner, names the program's account.
+  No SID, a SID written another way, and one that names every caller or none, such as Everyone,
+  are refused (`fs.ErrInvalid`) and nothing is made. For a Unix socket the option is refused with
+  `errors.ErrUnsupported`; a TCP address ignores it.
+- **`IsPipe(addr)`** says whether `Listen` takes `addr` as a pipe's name on this system, and is
+  false for every name off Windows. False does not mean a path: `\\.\pipe\a\b` is neither.
 - **Elevation is no line**, as it is none for a Unix socket's uid: a process of the same account,
   elevated or not, may dial the pipe, make its next server end and, as its owner, rewrite its
   list.

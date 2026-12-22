@@ -15,8 +15,12 @@ import (
 // mode, and its group when one is asked, looked up here, before anything is
 // made. A mode its owner may not write is refused then too: own dials the
 // socket to prove its path, and a connect needs write, so the proof would
-// fail once bound and leave the socket at the path.
+// fail once bound and leave the socket at the path. PipeAccounts, which names
+// who may open a Windows pipe, is refused first.
 func access(o listen) ([]sockets.SockOption, error) {
+	if o.accounts != nil {
+		return nil, fmt.Errorf("PipeAccounts: a socket has a mode and a group, and no access list of SIDs: %w", errors.ErrUnsupported)
+	}
 	if o.mode&0o200 == 0 {
 		return nil, fmt.Errorf("SocketMode(%#o): the socket's owner must be able to write it (0200), since Listen dials it to prove its path and a connect needs write, so nothing is made: %w", uint32(o.mode), fs.ErrInvalid)
 	}

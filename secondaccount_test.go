@@ -11,11 +11,13 @@ import (
 )
 
 // secondAccountFiles is the files of peer's tests of a second account, in order: the package's
-// own, and its external tests', which dial the second account's pipe through dial.
+// own, and its external tests', which dial the second account's pipe through dial and have the
+// second account dial listen's.
 func secondAccountFiles() []string {
 	return []string{
 		filepath.Join("peer", "secondaccount_windows_test.go"),
 		filepath.Join("peer", "secondaccount_dial_windows_test.go"),
+		filepath.Join("peer", "secondaccount_listen_windows_test.go"),
 	}
 }
 
@@ -62,8 +64,8 @@ const refusedLine = "test: TESTENV_OTHER_ACCOUNT is unset under GitHub Actions"
 func TestTheSecondAccountTestsAreLeftOutOffCIAlone(t *testing.T) {
 	t.Parallel()
 	names := secondAccountNames(t)
-	if len(names) != 4 {
-		t.Fatalf("peer's files of a second account have the tests %q, and want the four of a second account", names)
+	if len(names) != 6 {
+		t.Fatalf("peer's files of a second account have the tests %q, and want the six of a second account", names)
 	}
 	taskfile, err := os.ReadFile("Taskfile.yml")
 	if err != nil {

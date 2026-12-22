@@ -43,6 +43,9 @@ type listen struct {
 	// lookup is set by a test alone, and Listen uses it only under
 	// testing.Testing(): the lookup of a name LoopbackOnly makes.
 	lookup *lookupFunc
+	// accounts is the SIDs PipeAccounts gave, nil where it was not given:
+	// access refuses it here.
+	accounts *[]string
 	// probe is set by a test alone, and Listen runs it only under
 	// testing.Testing(): last of what the socket is given before it listens.
 	probe func(path string) error
@@ -405,3 +408,7 @@ func removeIfStill(path string, was fs.FileInfo) error {
 	}
 	return os.Remove(path)
 }
+
+// isPipe is IsPipe off Windows: no name is a pipe's here, and Listen refuses one
+// with ErrPipeName.
+func isPipe(string) bool { return false }
