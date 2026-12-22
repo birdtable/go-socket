@@ -158,6 +158,7 @@ func TestOnlyBirdtableCIMayFloatAtMain(t *testing.T) {
 		" birdtable/ci/actions/verdict@dev\n":                 false,
 		" birdtable/ci/x@main-2\n":                            false,
 		" evil/birdtable/ci/x@main\n":                         false,
+		" actions/checkout@v7 # birdtable/ci/x@main\n":        false,
 		" birdtable/ci/actions/verdict@main # later\n":        false,
 		" actions/checkout@v7\n":                              false,
 	} {
