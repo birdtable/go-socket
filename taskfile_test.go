@@ -1150,7 +1150,8 @@ func budgetWrapper(t *testing.T) (wrapper, here, elsewhere, goLine string) {
 
 // TestEachTierEndsInItsBudget holds each tier to its shape: pre-commit and release are their
 // members, then budget, their last command, and give budget the tier's own name; pre-push is
-// hatch's leak tier alone, with no budget; release checks its VERSION first.
+// hatch's leak tier alone, with no budget; release checks its VERSION first, and runs tidy, then
+// verify, before its members.
 //
 // What it costs when this fails: a tier's member runs outside its time, or a tier is held to
 // another's budget, and a tier past its budget passes.
@@ -1183,8 +1184,9 @@ func TestEachTierEndsInItsBudget(t *testing.T) {
 		_, cmds, _ := strings.Cut(summary, "\ncommands:\n")
 		if tier == "release" {
 			// release checks its VERSION before anything else (TestTheVersionCheckRefusesAnythingButOneTag),
-			// and then clears its stamps.
-			cmds = strings.TrimPrefix(cmds, " - Task: version\n - rm -rf .task/pass\n")
+			// then clears its stamps, and runs tidy and verify, each by itself
+			// (TestVerifyRunsAloneAfterTidyAndItsDownloads).
+			cmds = strings.TrimPrefix(cmds, " - Task: version\n - rm -rf .task/pass\n - Task: tidy\n - Task: verify\n")
 		}
 		want := " - Task: " + tier + "-members\n - Task: budget\n"
 		if tier == "pre-push" {
@@ -1478,9 +1480,9 @@ func TestTheHooksTaskArmsTheClone(t *testing.T) {
 }
 
 // TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang holds the timeout of each command of the
-// release members that build a tool, download modules or build for a system (tidy, systems, lint, api,
-// size, verify, gorelease, changelog) to 10 minutes or more, and test-release's and lint-release's to
-// 20 minutes or more.
+// release members that build a tool, download modules or build for a system (systems, lint, api, size,
+// gorelease, changelog), and of tidy and verify, which run before them, to 10 minutes or more, and
+// test-release's and lint-release's to 20 minutes or more.
 // A cold CI runner builds apidiff, gorelease and golangci-lint from nothing and downloads the module
 // graph, and a timeout of 2 minutes there failed api by speed (the first release-tier run); the Mac's
 // budget judges speed. test-release runs every race test again on a runner shared with every other
@@ -1675,5 +1677,60 @@ func TestTheReleasePartsAreExactlyReleasesMembers(t *testing.T) {
 	}
 	if !reflect.DeepEqual(checks, want) {
 		t.Errorf("release-tier.yml's extra-checks are %+v, and want %+v", checks, want)
+	}
+}
+
+// TestVerifyRunsAloneAfterTidyAndItsDownloads holds tidy, then verify, to one place each in release
+// and in release-module, the two steps before their members, and to no list of members but
+// pre-commit's, which holds tidy and has no verify, so nothing runs beside either; and verify's lines
+// after its desc to the list of tools/'s modfiles, go mod download, the same for each of that list,
+// then go mod verify, with nothing more, so no status:, sources: or ignore_error: skips or softens it.
+//
+// What it costs when this fails: go mod verify runs beside a member that downloads modules, and on
+// Windows fails on a zip that member holds, so a release tier is red with nothing wrong; or it runs
+// before the download, finds an empty cache, and passes having checked nothing; or tidy runs after
+// the download, which repairs go.mod, go.sum and the modfiles in place, and passes on files the
+// commit does not hold.
+func TestVerifyRunsAloneAfterTidyAndItsDownloads(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	for _, name := range []string{"release", "release-module"} {
+		want := "      - task: tidy\n      - task: verify\n      - task: " + name + "-members\n"
+		if !strings.Contains(taskBlock(t, file, name), want) {
+			t.Errorf("%s does not run tidy, then verify, in the two steps before its members, and want:\n%s", name, want)
+		}
+	}
+	for _, name := range []string{"tidy", "verify"} {
+		if n := len(regexp.MustCompile(`\btask: `+name+`\b`).FindAllString(file, -1)); n != 2 {
+			t.Errorf("Taskfile.yml calls %s %d times, and want 2, release's and release-module's", name, n)
+		}
+	}
+	// A list of members is on one line, deps: [a, b], or a line for each.
+	preCommit := taskBlock(t, file, "pre-commit-members")
+	for _, line := range regexp.MustCompile(`(?m)^(?:    deps: .*\b(?:tidy|verify)\b.*|      - (?:tidy|verify))$`).FindAllString(file, -1) {
+		if strings.Contains(line, "verify") || !strings.Contains(preCommit, line) {
+			t.Errorf("tidy or verify is among deps, which run side by side: %s", strings.TrimSpace(line))
+		}
+	}
+
+	want := `    vars:
+      MODFILES:
+        sh: printf '%s ' tools/*.mod
+    cmds:
+      - cmd: go mod download
+        timeout: 10m
+      - for: { var: MODFILES }
+        cmd: go mod download -modfile='{{.ITEM}}'
+        timeout: 10m
+      - cmd: go mod verify
+        timeout: 10m`
+	desc, got, _ := strings.Cut(taskBlock(t, file, "verify"), "\n")
+	got, _, _ = strings.Cut(got, "\n\n")
+	if !strings.HasPrefix(desc, "    desc: ") || got != want {
+		t.Errorf("verify is\n%s\n%s\nand want its desc, then these lines alone, the download first and every modfile of tools/ in it:\n%s", desc, got, want)
 	}
 }

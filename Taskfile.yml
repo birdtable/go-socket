@@ -24,7 +24,9 @@
 # a member that builds a tool, downloads modules or builds for a system gets 10 minutes, since a
 # cold CI runner builds apidiff, gorelease or golangci-lint from nothing. The Mac's budget
 # (gate/budgets.yaml) judges speed. A member waits only
-# for one it needs; none of these needs another, so none waits. pre-commit
+# for one it needs; none of these needs another, so none waits. In release and
+# release-module, tidy and then verify are no members: each runs by itself before
+# them, as verify's comment says. pre-commit
 # builds and vets for this system, and runs the second consumer's tests
 # (second); release has systems instead, which builds and vets for the four,
 # and test-release, whose ./... holds the second consumer too. pre-push has one
@@ -42,8 +44,9 @@
 # its first command removes the stamp, its last writes it, and a member whose
 # stamp is missing runs, whatever the checksum says. The members that read more
 # than the tree never skip: test and test-release (though test's go test takes a
-# package's pass from Go's cache), second, secrets, verify (the module cache),
-# api and gorelease (the last tag), changelog and size. release removes every stamp
+# package's pass from Go's cache), second, secrets, api and gorelease (the last
+# tag), changelog and size; nor does verify, which is no member and reads the
+# module cache. release removes every stamp
 # first, so nothing in it skips, vuln among them, whose database moves.
 #
 # pre-commit and release hold their time to their budget in gate/budgets.yaml
@@ -136,6 +139,8 @@ tasks:
         vars:
           VERSION: '{{.VERSION}}'
       - cmd: rm -rf .task/pass
+      - task: tidy
+      - task: verify
       - task: release-members
         vars:
           VERSION: '{{.VERSION}}'
@@ -146,7 +151,6 @@ tasks:
     internal: true
     deps:
       - fmt
-      - tidy
       - taskfile
       - secrets
       - systems
@@ -156,7 +160,6 @@ tasks:
       - api
       - vuln
       - licenses
-      - verify
       - task: gorelease
         vars:
           VERSION: '{{.VERSION}}'
@@ -172,7 +175,8 @@ tasks:
   # tests in one, lint-release with the other checks that read the code in the second, and the build
   # for each system with the module's checks in the third, so lint-release and systems, which each
   # build for every system, do not share a runner. Between them they hold release-members' tasks,
-  # each once (TestTheReleasePartsAreExactlyReleasesMembers). Linux runs release whole.
+  # each once (TestTheReleasePartsAreExactlyReleasesMembers). tidy, then verify, run before the
+  # members of release and of release-module, and are in no list of members. Linux runs release whole.
   release-test:
     desc: "release's race tests, VERSION its tag: test-release and release-tests. One of the three parts of release."
     requires:
@@ -215,7 +219,7 @@ tasks:
       - size
 
   release-module:
-    desc: "release's build for each system and its checks of the module, VERSION its tag: systems, tidy, verify, the vulnerabilities, the licenses, the secrets and the notes. One of the three parts of release."
+    desc: "release's build for each system and its checks of the module, VERSION its tag: tidy, then verify, each by itself, then systems, the vulnerabilities, the licenses, the secrets and the notes. One of the three parts of release."
     requires:
       vars: [VERSION]
     cmds:
@@ -223,6 +227,8 @@ tasks:
         vars:
           VERSION: '{{.VERSION}}'
       - cmd: rm -rf .task/pass
+      - task: tidy
+      - task: verify
       - task: release-module-members
         vars:
           VERSION: '{{.VERSION}}'
@@ -231,8 +237,6 @@ tasks:
     internal: true
     deps:
       - systems
-      - tidy
-      - verify
       - vuln
       - licenses
       - secrets
@@ -607,9 +611,33 @@ tasks:
       - cmd: go run ./internal/cmd/measure size
         timeout: 10m
 
+  # verify runs with no other member beside it: release and release-module call it before their
+  # members. The members download modules into the same cache, and on Windows go mod verify can then
+  # meet a zip that another process holds, and fail. It downloads first, as go mod verify passes a
+  # module that is not in the cache without a word, so on a fresh runner it would check nothing.
+  #
+  # tidy runs before it, by itself too: go mod download repairs go.mod, go.sum and the modfiles in
+  # place, whatever -mod says, so a tidy that ran after it could pass on files no commit holds.
+  #
+  # go mod verify reads go.mod's whole build list, and a plain go mod download fetches only what
+  # go.mod itself requires. Of the rest, it checks what a tool's modfile requires at the same
+  # version, and passes over the others. MODFILES is every modfile of tools/ as go-task's own shell
+  # finds them, on Windows too, so verify names no tool and a new one is in it. The for: is go-task's
+  # and no loop in shell, and is red at the first that fails. On Windows the paths come with a
+  # backslash, which the shell drops from a word that is not quoted.
+  # tools/taskfile/go.mod is not in it.
+  # TestVerifyRunsAloneAfterTidyAndItsDownloads holds the order and every line of the task.
   verify:
-    desc: The module graph's downloads are what go.sum pins.
+    desc: "Download go.mod's modules and the tools', then check that go.mod's are in the cache as they were downloaded."
+    vars:
+      MODFILES:
+        sh: printf '%s ' tools/*.mod
     cmds:
+      - cmd: go mod download
+        timeout: 10m
+      - for: { var: MODFILES }
+        cmd: go mod download -modfile='{{.ITEM}}'
+        timeout: 10m
       - cmd: go mod verify
         timeout: 10m
 
