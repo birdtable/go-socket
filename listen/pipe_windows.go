@@ -141,14 +141,17 @@ func noPipeAt(name string) (bool, error) {
 // not name.
 const errorPipeBusy syscall.Errno = 231
 
-// pipeName refuses a name that is not a pipe's on this machine, as pipe.IsName
-// has it. A path is refused the same way, since a Unix socket is not what
-// Listen makes here.
+// isPipe is IsPipe on Windows: a pipe's name on this machine, as pipe.IsName has
+// it, with no NUL in it, which no name handed to Windows may hold.
+func isPipe(addr string) bool { return pipe.IsName(addr) && !strings.Contains(addr, "\x00") }
+
+// pipeName refuses a name IsPipe says is not a pipe's. A path is refused the
+// same way, since a Unix socket is not what Listen makes here.
 func pipeName(name string) error {
 	if _, ok := pipe.Cut(name); !ok {
 		return fmt.Errorf(`%q: on Windows Listen takes a pipe's name, \\.\pipe\ and then a name, and no path: %w`, name, ErrPipeName)
 	}
-	if !pipe.IsName(name) {
+	if !isPipe(name) {
 		return fmt.Errorf("%q: %w", name, ErrPipeName)
 	}
 	return nil

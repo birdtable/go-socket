@@ -69,9 +69,21 @@ var ErrHeld = errors.New("another program holds it")
 
 // ErrPipeName is a name Listen does not take on this system: on Windows,
 // anything starting \, /, . or a drive that is not \\.\pipe\ and then a name
-// with no \ or / in it that does not end in a dot or a space, a path among
+// with no \, / or NUL in it that does not end in a dot or a space, a path among
 // them; elsewhere, a name starting \, as a pipe's does. Nothing is made.
 var ErrPipeName = errors.New(`a pipe's name on Windows is \\.\pipe\ and then a name with no \ or / in it that does not end in a dot or a space, and a socket's path elsewhere`)
+
+// IsPipe says whether addr is a name Listen takes as a named pipe's on this
+// system: on Windows, \\.\pipe\, in any case, and then a name with no \, / or
+// NUL in it that does not end in a dot or a space; on every other system, no
+// name at all. Listen asks it too, so the two never differ. It reads the name
+// alone: a pipe may be there already, or none.
+//
+// False does not mean a path. \\.\pipe\a\b, another machine's
+// \\server\pipe\app, a TCP address and an empty name are none of them a pipe's
+// name here, and not a socket's path either: a program that treats what is left
+// as a file's path hands it to a check that refuses a device path first.
+func IsPipe(addr string) bool { return isPipe(addr) }
 
 // ErrNoAddress is Listen given an empty address, which names neither a path
 // nor a TCP address: nothing is made.
