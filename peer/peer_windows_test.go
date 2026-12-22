@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unsafe"
 
 	winio "github.com/Microsoft/go-winio"
@@ -485,6 +486,78 @@ func serverEnd(name string) error {
 		return err
 	}
 	return windows.CloseHandle(h)
+}
+
+// remoteOpen opens the pipe name as a client on another machine would: by the
+// machine's name, so the open goes through its file server and reaches the
+// pipe as a remote one. It asks for a listed entry's rights, and closes what
+// it opens.
+func remoteOpen(name string) error {
+	remote := `\\localhost\pipe\` + name[len(pipePrefix):]
+	path, err := windows.UTF16PtrFromString(remote)
+	if err != nil {
+		return fmt.Errorf("the name %s: %w", remote, err)
+	}
+	h, err := windows.CreateFile(path, clientAccess, 0, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", remote, err)
+	}
+	if err := windows.CloseHandle(h); err != nil {
+		return fmt.Errorf("close %s: %w", remote, err)
+	}
+	return nil
+}
+
+// remoteDial is what remoteOpen meets at the pipe name, which l listens at.
+//
+// The control comes first: a pipe with the same owner and access list, read
+// back from l's, made without FILE_PIPE_REJECT_REMOTE_CLIENTS, lets the same
+// open in. Where it does not, this machine's file server is what refuses, a
+// refusal at l's pipe would prove nothing, and the test ends red. After a
+// refusal a local dial takes the server end that was waiting, so an end was
+// there to be had.
+func remoteDial(t *testing.T, l net.Listener, name string) error {
+	t.Helper()
+	_, client := pair(t, l, name, dialNamed(t))
+	h := windows.Handle(client.(interface{ Fd() uintptr }).Fd())
+	sd, err := windows.GetSecurityInfo(h, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control := pipeName()
+	path, err := windows.UTF16PtrFromString(control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sa := windows.SecurityAttributes{SecurityDescriptor: sd}
+	sa.Length = uint32(unsafe.Sizeof(sa))
+	end, err := windows.CreateNamedPipe(path, windows.PIPE_ACCESS_DUPLEX|windows.FILE_FLAG_FIRST_PIPE_INSTANCE,
+		windows.PIPE_TYPE_BYTE|windows.PIPE_ACCEPT_REMOTE_CLIENTS, 1, 0, 0, 0, &sa)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = windows.CloseHandle(end) })
+	if err := remoteOpen(control); err != nil {
+		t.Fatalf("the control: a pipe made without FILE_PIPE_REJECT_REMOTE_CLIENTS, opened through this machine's file server = %v, want it opened: a refusal at the pipe under test would not be the flag's", err)
+	}
+	got := acceptOne(l)
+	err = remoteOpen(name)
+	// Busy is Accept's server end not there yet; each try is a trip through the
+	// file server.
+	for until := time.Now().Add(30 * time.Second); errors.Is(err, windows.ERROR_PIPE_BUSY) && time.Now().Before(until); {
+		err = remoteOpen(name)
+	}
+	if err != nil {
+		c, dialErr := DialPipe(t.Context(), name)
+		if dialErr != nil {
+			t.Fatalf("a local dial after the remote open's %v = %v, want a connection", err, dialErr)
+		}
+		_ = c.Close()
+	}
+	if a := <-got; a.c != nil {
+		_ = a.c.Close()
+	}
+	return err
 }
 
 // A token that holds a listed SID's entry alone, the test's own restricted to

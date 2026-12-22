@@ -32,6 +32,15 @@ func SecondAccountsPipe(t *testing.T) string {
 	return name
 }
 
+// RemoteDial is what a client on another machine, of an account the pipe's access list lets in,
+// meets at the pipe name, which l listens at: nil where it is let in. The test ends red where the
+// same open of a pipe that takes such clients is refused (remoteDial). It is for peer's external
+// tests, which may import listen (layers.yaml).
+func RemoteDial(t *testing.T, l net.Listener, name string) error {
+	t.Helper()
+	return remoteDial(t, l, name)
+}
+
 // Visit is what a second account met at a pipe.
 type Visit struct {
 	// Connected is whether its dial was let in; where it was not, Windows refused it with
