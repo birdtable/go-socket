@@ -15,11 +15,13 @@ import (
 	"syscall"
 
 	winio "github.com/Microsoft/go-winio"
+
+	"github.com/birdtable/go-socket/internal/pipe"
 )
 
 // pipePrefix is where every pipe name Listen takes starts: a pipe on this
 // machine.
-const pipePrefix = `\\.\pipe\`
+const pipePrefix = pipe.Prefix
 
 // listen is Listen's options as given. A pipe takes none of them: each is
 // kept so that unixAlone refuses it by name, and the pipe is made in one
@@ -139,17 +141,14 @@ func noPipeAt(name string) (bool, error) {
 // not name.
 const errorPipeBusy syscall.Errno = 231
 
-// pipeName refuses a name that is not \\.\pipe\ and then a name with no
-// separator in it, and a name that ends in a dot or a space: Win32 drops
-// those from the last part of a path, so \\.\pipe\svc. would open
-// \\.\pipe\svc, and . or .. alone would resolve out of \\.\pipe\. A path is
-// refused the same way, since a Unix socket is not what Listen makes here.
+// pipeName refuses a name that is not a pipe's on this machine, as pipe.IsName
+// has it. A path is refused the same way, since a Unix socket is not what
+// Listen makes here.
 func pipeName(name string) error {
-	if len(name) <= len(pipePrefix) || !strings.EqualFold(name[:len(pipePrefix)], pipePrefix) {
+	if _, ok := pipe.Cut(name); !ok {
 		return fmt.Errorf(`%q: on Windows Listen takes a pipe's name, \\.\pipe\ and then a name, and no path: %w`, name, ErrPipeName)
 	}
-	rest := name[len(pipePrefix):]
-	if strings.ContainsAny(rest, `\/`) || strings.HasSuffix(rest, ".") || strings.HasSuffix(rest, " ") {
+	if !pipe.IsName(name) {
 		return fmt.Errorf("%q: %w", name, ErrPipeName)
 	}
 	return nil

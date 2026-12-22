@@ -6,30 +6,24 @@ import (
 	"fmt"
 	"net"
 	"runtime"
-	"slices"
-	"strings"
 	"sync/atomic"
 	"unsafe"
 
 	winio "github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
+
+	"github.com/birdtable/go-socket/internal/pipe"
 )
 
 // impersonateNamedPipeClient is the one call peer makes that x/sys does not
 // wrap, loaded from System32 alone, once, as x/sys loads its own.
 var impersonateNamedPipeClient = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient") //nolint:gochecknoglobals // arch.ports.12: a proc is loaded once, as x/sys keeps its own
 
-// pipePrefix is where every name ListenPipe and DialPipe take starts: a pipe
-// on this machine.
-const pipePrefix = `\\.\pipe\`
-
-// The rights of a pipe's access list. On a pipe the bit of FILE_APPEND_DATA,
-// 0x4, is FILE_CREATE_PIPE_INSTANCE: whoever holds it may make a server end of
-// the pipe and take its clients.
+// The rights of a pipe's access list. pipe.ClientAccess, what each listed SID
+// may do, holds no FILE_CREATE_PIPE_INSTANCE, the right to make a server end.
 const (
-	// clientAccess is what each listed SID may do, and all DialPipe asks for:
-	// read and write the pipe, and read its owner. It holds no 0x4.
-	clientAccess = windows.FILE_GENERIC_READ | windows.FILE_WRITE_DATA
+	// clientAccess is what each listed SID may do, and all DialPipe asks for.
+	clientAccess = pipe.ClientAccess
 	// listenerAccess is the pipe's owner's: go-winio opens the
 	// pipe again, for reading and writing, to make the next server end at each
 	// Accept, which needs the generic rights and 0x4 with them.
@@ -44,19 +38,6 @@ var (
 	errPipeName = errors.New(`a pipe's name is \\.\pipe\ and then a name with no \ or / in it that does not end in a dot or a space`)
 	// errNoSID is ListenPipe given no SID: a pipe only SYSTEM may open.
 	errNoSID = errors.New("a pipe is opened by the SIDs it is given, and none was given: name at least one")
-	// errSIDForm is a SID not written as Windows writes it back: an SDDL
-	// alias such as WD, a part with a sign or a leading zero, or anything
-	// after it, an access entry of its own among them.
-	errSIDForm = errors.New("not a SID as Windows writes it, S-1- and then decimal parts with no sign or leading zero")
-	// errSIDNobody is a SID that names every caller or none, so a pipe
-	// listing it would be opened by anybody. The seven are the common
-	// mistakes, not every wide group: This Organization (S-1-5-15), Local
-	// account (S-1-5-113), Console Logon (S-1-2-1), Remote Interactive Logon
-	// (S-1-5-14), Batch (S-1-5-3), Service (S-1-5-6), NTLM Authentication
-	// (S-1-5-64-10) and a domain's Domain Users are taken, and how wide a
-	// group is stays the caller's to judge: Listener with Principals is the
-	// check that names a caller.
-	errSIDNobody = errors.New(`the null SID, Everyone, ANONYMOUS LOGON, Authenticated Users, BUILTIN\Users, INTERACTIVE and LOCAL name every caller or none, and no pipe lists them`)
 	// errNotPipe is PeerOf on a connection that is not one of go-winio's
 	// named pipes, which Windows keeps no account for.
 	errNotPipe = fmt.Errorf("the connection is not a named pipe's, so Windows keeps no account for it: %w", ErrCannotSay)
@@ -153,16 +134,10 @@ func processOwner() (string, error) {
 	}
 }
 
-// checkPipeName refuses a name that is not \\.\pipe\ and then a name with no
-// separator in it, and a name that ends in a dot or a space: Win32 drops
-// those from the last part of a path, so \\.\pipe\svc. would open
-// \\.\pipe\svc, and . or .. alone would resolve out of \\.\pipe\.
+// checkPipeName refuses a name that is not a pipe's on this machine, as
+// pipe.IsName has it.
 func checkPipeName(name string) error {
-	if len(name) <= len(pipePrefix) || !strings.EqualFold(name[:len(pipePrefix)], pipePrefix) {
-		return fmt.Errorf("%q: %w", name, errPipeName)
-	}
-	rest := name[len(pipePrefix):]
-	if strings.ContainsAny(rest, `\/`) || strings.HasSuffix(rest, ".") || strings.HasSuffix(rest, " ") {
+	if !pipe.IsName(name) {
 		return fmt.Errorf("%q: %w", name, errPipeName)
 	}
 	return nil
@@ -172,49 +147,16 @@ func checkPipeName(name string) error {
 // and sids alone may open, protected so nothing is inherited into it:
 // SYSTEM's entry, owner's with listenerAccess, then one entry per SID with
 // clientAccess, in order. A SID that is owner as well keeps both entries, and
-// owner's rights with them. Each SID is screened by sidEntries.
+// owner's rights with them. Each SID is screened by pipe.Entries.
 func pipeSDDL(owner string, sids []string) (string, error) {
 	if len(sids) == 0 {
 		return "", errNoSID
 	}
-	var b strings.Builder
-	b.WriteString("D:P(A;;GA;;;SY)")
-	fmt.Fprintf(&b, "(A;;%#x;;;%s)", listenerAccess, owner)
-	if err := sidEntries(&b, sids, fmt.Sprintf("%#x", clientAccess)); err != nil {
+	listed, err := pipe.Entries(sids)
+	if err != nil {
 		return "", err
 	}
-	return b.String(), nil
-}
-
-// sidEntries writes one access entry to b per SID of sids, each allowing
-// rights and no other, in order, and marked for no inheritance. Each SID is
-// parsed, and kept only if Windows writes the parsed SID back as it was
-// given, so no SDDL alias and nothing after the SID reaches the list; a SID
-// that names every caller or none is refused by SID (errSIDNobody). ListenPipe
-// screens its SIDs here alone.
-func sidEntries(b *strings.Builder, sids []string, rights string) error {
-	// nobody is the seven SIDs that name every caller or none, the common
-	// mistakes, not every wide group (errSIDNobody).
-	nobody := [...]windows.WELL_KNOWN_SID_TYPE{
-		windows.WinNullSid,
-		windows.WinWorldSid,
-		windows.WinAnonymousSid,
-		windows.WinAuthenticatedUserSid,
-		windows.WinBuiltinUsersSid,
-		windows.WinInteractiveSid,
-		windows.WinLocalSid,
-	}
-	for _, s := range sids {
-		sid, err := windows.StringToSid(s)
-		if err != nil || sid.String() != s {
-			return fmt.Errorf("%q: %w", s, errSIDForm)
-		}
-		if slices.ContainsFunc(nobody[:], sid.IsWellKnown) {
-			return fmt.Errorf("%q: %w", s, errSIDNobody)
-		}
-		fmt.Fprintf(b, "(A;;%s;;;%s)", rights, s)
-	}
-	return nil
+	return fmt.Sprintf("D:P(A;;GA;;;SY)(A;;%#x;;;%s)%s", listenerAccess, owner, listed), nil
 }
 
 // peerOf is the account at the other end of c, one of go-winio's named pipes.

@@ -4,7 +4,8 @@
 # another, dial imports peer alone of them, listen in its tests alone, and none
 # of them imports dial but peer's tests, which dial a second account's pipe
 # through it, a test-only exception as dial's tests' import of listen is; each
-# library is imported by the package its row names alone, only
+# library is imported by the package its row names alone, internal/pipe is
+# imported by listen, peer and dial alone and imports none of them, only
 # a test imports github.com/birdtable/go-testkit, the environment every
 # package's tests start from, and internal/cmd/gate, internal/cmd/measure,
 # internal/cmd/testexec and internal/cmd/testred import the standard library
@@ -15,10 +16,19 @@
 module: github.com/birdtable/go-socket
 
 layers:
+  - layer: shared
+    packages:
+      - internal/pipe
+    may: []
+    external:
+      - golang.org/x/sys/windows
+    holds: "the rule for a Windows pipe's name, and the one screen of the accounts a pipe's access list may name, with the rights each gets"
+    why: "listen and peer both make a pipe and dial opens one, and none of the three may import another for it, so what they must agree on is written here once; a SID is parsed and known through x/sys/windows, in access_windows.go alone; nothing else is needed"
   - layer: leaf
     packages:
       - listen
-    may: []
+    may:
+      - internal/pipe
     external:
       - github.com/bored-engineer/go-launchd
       - github.com/coreos/go-systemd/v22/activation
@@ -30,7 +40,8 @@ layers:
   - layer: leaf
     packages:
       - peer
-    may: []
+    may:
+      - internal/pipe
     external:
       - golang.org/x/sys/unix
       - golang.org/x/sys/windows
@@ -48,6 +59,7 @@ layers:
     packages:
       - dial
     may:
+      - internal/pipe
       - peer
     external: []
     holds: "the dial of a listener on this machine, and an HTTP client through it"

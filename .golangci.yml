@@ -316,6 +316,24 @@ linters:
           deny:
             - pkg: github.com/birdtable/go-socket/listen
               desc: "layers.yaml: dial does not import listen; its tests alone may"
+        # layers.yaml: internal/pipe is what listen, peer and dial share of a Windows
+        # pipe: they alone import it, and it imports none of them.
+        layer-pipe:
+          files: ["**/internal/pipe/**"]
+          deny:
+            - pkg: github.com/birdtable/go-socket/caller
+              desc: "layers.yaml: internal/pipe does not import caller"
+            - pkg: github.com/birdtable/go-socket/dial
+              desc: "layers.yaml: internal/pipe does not import dial"
+            - pkg: github.com/birdtable/go-socket/listen
+              desc: "layers.yaml: internal/pipe does not import listen"
+            - pkg: github.com/birdtable/go-socket/peer
+              desc: "layers.yaml: internal/pipe does not import peer"
+        layer-pipe-users:
+          files: ["$all", "!**/listen/**", "!**/peer/**", "!**/dial/**"]
+          deny:
+            - pkg: github.com/birdtable/go-socket/internal/pipe
+              desc: "layers.yaml: internal/pipe is imported by listen, peer and dial only"
         # layers.yaml: internal/cmd/gate, internal/cmd/measure,
         # internal/cmd/testexec and internal/cmd/testred, the repo's tasks,
         # import the standard library alone, their tests included.
@@ -1068,6 +1086,15 @@ linters:
       - path: ^listen/listen_unix_test\.go$
         linters: [forbidigo]
         source: "t\\.Skip\\(\"root writes every file\"\\)"
+      # arch.ports.24: the screen of a pipe's SIDs, moved out of peer/peer_windows.go so
+      # listen asks the same one: peer's own import is older than new-from-rev above, and
+      # the moved line is new to it. The one file and the one import line, x/sys/windows
+      # for StringToSid, IsWellKnown and the rights' names; it ends when a platform library
+      # screens a SID.
+      - path: ^internal/pipe/access_windows\.go$
+        linters: [depguard]
+        text: "arch\\.ports\\.24:"
+        source: "^\\t\"golang\\.org/x/sys/windows\"$"
       # The register (peer-identity): the three calls through a
       # DLL's proc that x/sys/windows does not wrap, each pinned to its file
       # and to the whole of its own line, from the tab to the brace (and the
