@@ -209,9 +209,12 @@ On Windows, `Listen(ctx, name)` serves a go-winio named pipe in place of a Unix 
   everyone else at the dial.
 - **`PipeAccounts(sids...)` lets other accounts in**, a service's own among them: each SID adds
   one entry after those two, `(A;;0x12008b;;;<sid>)`, to read and write the pipe and read its
-  owner, as `peer.ListenPipe` gives one. It may not make a server end, so no account named can
-  serve the name and take a client. It dials with `peer.DialPipe` or `dial.Local`: go-winio's own
-  `DialPipe` asks for `GENERIC_WRITE`, which on a pipe asks to make a server end, and is refused.
+  owner, as `peer.ListenPipe` gives one. It dials with `peer.DialPipe` or `dial.Local`: go-winio's
+  own `DialPipe` asks for `GENERIC_WRITE`, which on a pipe asks to make a server end, and is refused.
+  It may not make a server end, so no account named can serve the name and take a client while the
+  program listens, and only then: before it starts, and once it has gone, any account may make a
+  pipe of that name, and a dial reaches it. **So a named account checks, before it sends anything,**
+  that `peer.PeerOf` on its connection, which there is the pipe's owner, names the program's account.
   No SID, a SID written another way, and one that names every caller or none, such as Everyone,
   are refused (`fs.ErrInvalid`) and nothing is made. For a Unix socket the option is refused with
   `errors.ErrUnsupported`; a TCP address ignores it.
