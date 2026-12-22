@@ -3,7 +3,8 @@
 # every system's files and the tests: listen, peer and caller never import one
 # another, dial imports peer alone of them, listen in its tests alone, and none
 # of them imports dial but peer's tests, which dial a second account's pipe
-# through it, a test-only exception as dial's tests' import of listen is; each
+# through it and have a second account dial listen's pipe, so they import both,
+# a test-only exception as dial's tests' import of listen is; each
 # library is imported by the package its row names alone, internal/pipe is
 # imported by listen, peer and dial alone and imports none of them, only
 # a test imports github.com/birdtable/go-testkit, the environment every
@@ -47,7 +48,7 @@ layers:
       - golang.org/x/sys/windows
       - github.com/Microsoft/go-winio
     holds: "who is at the other end of a connection"
-    why: "the peer's credentials need the socket option x/sys/unix names; on Windows the pipe and its dial at a chosen level are go-winio's, and the token and the access list are read through x/sys/windows; nothing else is needed; listen, caller and dial are never imported, and its tests alone may import dial, to dial a second account's pipe through it on Windows"
+    why: "the peer's credentials need the socket option x/sys/unix names; on Windows the pipe and its dial at a chosen level are go-winio's, and the token and the access list are read through x/sys/windows; nothing else is needed; listen, caller and dial are never imported, and its tests alone may import dial, to dial a second account's pipe through it on Windows, and listen, to have a second account dial a pipe listen.Listen made there"
   - layer: leaf
     packages:
       - caller

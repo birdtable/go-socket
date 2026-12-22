@@ -23,9 +23,9 @@ import (
 // machine.
 const pipePrefix = pipe.Prefix
 
-// listen is Listen's options as given. A pipe takes none of them: each is
-// kept so that unixAlone refuses it by name, and the pipe is made in one
-// call, with nothing between for a test seam to look at.
+// listen is Listen's options as given. A pipe takes PipeAccounts alone: each
+// of a socket's is kept so that unixAlone refuses it by name, and the pipe is
+// made in one call, with nothing between for a test seam to look at.
 type listen struct {
 	mode os.FileMode
 	// modeSet says SocketMode was given, whatever the mode: the default
@@ -37,6 +37,9 @@ type listen struct {
 	loopback bool
 	// lookup is a test seam, a pointer so that listen stays comparable, as it was.
 	lookup *lookupFunc
+	// accounts is the SIDs PipeAccounts gave, nil where it was not given, and
+	// a pointer as lookup is one.
+	accounts *[]string
 }
 
 // listenLocal is a named pipe of the program's own at the name addr, by
@@ -53,7 +56,7 @@ func listenLocal(_ context.Context, addr string, o listen) (net.Listener, error)
 	if err != nil {
 		return nil, fmt.Errorf("the account the pipe is given to: %w", err)
 	}
-	sddl, err := pipeSDDL(u.Uid)
+	sddl, err := descriptor(u.Uid, o.accounts)
 	if err != nil {
 		return nil, err
 	}
@@ -188,6 +191,27 @@ func unixAlone(o listen) error {
 		errs = append(errs, fmt.Errorf("ReplaceEvenIfBusy: a pipe leaves no file to replace: %w", errors.ErrUnsupported))
 	}
 	return errors.Join(errs...)
+}
+
+// descriptor is what the pipe is made with: pipeSDDL's owner and access list
+// for the account sid, and nothing else where PipeAccounts was not given;
+// after them, one entry for each SID it named, by the one screen and with the
+// rights peer.ListenPipe's have (pipe.Entries), which hold no making of a
+// server end. The account's own entry holds that right, so it is never the
+// one another account gets.
+func descriptor(sid string, accounts *[]string) (string, error) {
+	own, err := pipeSDDL(sid)
+	if err != nil || accounts == nil {
+		return own, err
+	}
+	if len(*accounts) == 0 {
+		return "", fmt.Errorf("PipeAccounts was given no SID: %w", fs.ErrInvalid)
+	}
+	named, err := pipe.Entries(*accounts)
+	if err != nil {
+		return "", fmt.Errorf("PipeAccounts: %w (%w)", err, fs.ErrInvalid)
+	}
+	return own + named, nil
 }
 
 // pipeSDDL is the pipe's owner and access list: the account sid owns it, so

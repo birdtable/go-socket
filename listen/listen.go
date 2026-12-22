@@ -159,7 +159,9 @@ import (
 // so there is no moment it is open to anyone else: the account the program
 // runs as owns it, an elevated administrator's too, and may read and write it
 // and make its next server end; SYSTEM may do anything; nothing is
-// inherited, and the kernel refuses everyone else at the dial. Elevation is
+// inherited, and the kernel refuses everyone else at the dial. PipeAccounts
+// names other accounts that may read and write the pipe too, and make no
+// server end of it; without it the list is those two alone. Elevation is
 // no line here, as it is none for a Unix socket's uid: a process of the same
 // account, elevated or not, may dial the pipe, make its next server end and,
 // as its owner, rewrite its list.

@@ -43,6 +43,9 @@ type listen struct {
 	// lookup is set by a test alone, and Listen uses it only under
 	// testing.Testing(): the lookup of a name LoopbackOnly makes.
 	lookup *lookupFunc
+	// accounts is the SIDs PipeAccounts gave, nil where it was not given:
+	// access refuses it here.
+	accounts *[]string
 	// probe is set by a test alone, and Listen runs it only under
 	// testing.Testing(): last of what the socket is given before it listens.
 	probe func(path string) error

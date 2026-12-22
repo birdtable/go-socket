@@ -1,6 +1,9 @@
 package peer
 
-import "testing"
+import (
+	"net"
+	"testing"
+)
 
 // SecondAccountsPipe is a pipe the second local account made and listens at, whose access list
 // names that account alone, beside SYSTEM: the test binary started as that account (startAs, in
@@ -27,4 +30,59 @@ func SecondAccountsPipe(t *testing.T) string {
 		t.Fatal(c.stuck("its dial to say its pipe was up"))
 	}
 	return name
+}
+
+// Visit is what a second account met at a pipe.
+type Visit struct {
+	// Connected is whether its dial was let in; where it was not, Windows refused it with
+	// ERROR_ACCESS_DENIED.
+	Connected bool
+	// User is the account PeerOf named on the listener's side.
+	User string
+	// MadeServerEnd is whether it could make a server end of the pipe once connected.
+	MadeServerEnd bool
+}
+
+// SecondAccountSID is the second local account's SID.
+func SecondAccountSID(t *testing.T) string {
+	t.Helper()
+	return secondAccountOf(t).sid
+}
+
+// SecondAccountAt has the second local account dial the pipe name, which l listens at, with
+// DialPipe, and once connected ask for a server end of it (visitMode), and says what it met. Like
+// SecondAccountsPipe it is for peer's external tests, which may import listen (layers.yaml).
+func SecondAccountAt(t *testing.T, l net.Listener, name string) Visit {
+	t.Helper()
+	a := secondAccountOf(t)
+	got := acceptOne(l)
+	c := startAs(t, a, visitMode, childPipeVar+"="+name)
+	var v Visit
+	select {
+	case code := <-c.ended:
+		if code != childRefused {
+			t.Fatalf("the second account's child ended before the listener accepted it: it %s", c.result(code))
+		}
+		return v
+	case acc := <-got:
+		if acc.err != nil {
+			t.Fatal(acc.err)
+		}
+		p, err := PeerOf(acc.c)
+		_ = acc.c.Close()
+		if err != nil {
+			t.Errorf("PeerOf of the second account's dial: %v", err)
+		}
+		v.Connected, v.User = true, p.User
+	case <-c.late:
+		t.Fatal(c.stuck("its dial to be refused or accepted"))
+	}
+	switch code := c.wait(t, "the child to end once its connection was closed"); code {
+	case childServed:
+	case childMadeEnd:
+		v.MadeServerEnd = true
+	default:
+		t.Errorf("the second account's child %s, and want it served", c.result(code))
+	}
+	return v
 }

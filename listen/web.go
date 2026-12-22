@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 )
 
 // Listener is one place the program answers, its name, and whether it is a
@@ -142,8 +143,8 @@ func joined(err, cerr error) error {
 
 // ListenOption is one way a listener of the program's own differs from the
 // default: a socket's 0600 and its writer's group, or a TCP address that is
-// any. One option, LoopbackOnly, is read for a TCP address; the others are
-// a socket's alone, and a TCP address given one ignores it.
+// any. LoopbackOnly is read for a TCP address, which ignores every other;
+// PipeAccounts is a named pipe's alone; the rest are a socket's alone.
 // Each system's file declares listen, the options as given, with the fields
 // its own listener reads.
 type ListenOption func(*listen)
@@ -194,3 +195,27 @@ func SocketGroup(group string) ListenOption { return func(l *listen) { l.group =
 // leaves no file to replace, Listen refuses it with an error that wraps
 // errors.ErrUnsupported.
 func ReplaceEvenIfBusy() ListenOption { return func(l *listen) { l.evenIfBusy = true } }
+
+// PipeAccounts lets other accounts than the program's own and SYSTEM open the
+// named pipe Listen makes on Windows. Each of sids, written as Windows writes
+// a SID (S-1-5-21-...), may read and write the pipe and read its owner, as an
+// account given to peer.ListenPipe may, and may not make a server end: no
+// account named here can serve the pipe's name and take a client. An open
+// that asks for more is refused, and GENERIC_WRITE asks for more, since on a
+// pipe it asks to make a server end too: a named account dials with
+// peer.DialPipe or dial.Local, and go-winio's own DialPipe is refused. The
+// pipe's owner and its other two entries are as without the option.
+//
+// A group's SID lets every member in, and how wide a group is stays the
+// caller's to judge. The list says who may open the pipe; peer's PeerOf says
+// which of them did. No SID at all, a SID written another way, and one that
+// names every caller or none (the null SID, Everyone, ANONYMOUS LOGON,
+// Authenticated Users, BUILTIN\Users, INTERACTIVE, LOCAL) are refused with an
+// error that wraps fs.ErrInvalid, and nothing is made. Given twice, the last
+// one counts. It is a named pipe's alone: for a Unix socket, which has a mode
+// and a group instead, Listen refuses it with an error that wraps
+// errors.ErrUnsupported.
+func PipeAccounts(sids ...string) ListenOption {
+	given := slices.Clone(sids)
+	return func(l *listen) { l.accounts = &given }
+}
