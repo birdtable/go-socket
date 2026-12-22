@@ -12,4 +12,11 @@ go tool -modfile=tools/task.mod task --force vuln || failed="$failed vuln"
 go tool -modfile=tools/task.mod task --force licenses || failed="$failed licenses"
 go tool -modfile=tools/task.mod task --force size || failed="$failed size"
 go tool -modfile=tools/task.mod task --force secrets || failed="$failed secrets"
+# The modfiles and sums of tools/ are judged as the commit holds them. GOFLAGS=-mod=mod lets go write a
+# sum the commit lacks, so no check above is red for one: each tool's modules are downloaded and its
+# packages resolved, which writes every line still missing, and any line written is a red diff.
+for modfile in tools/*.mod; do
+  { go mod download -modfile="$modfile" && go list -modfile="$modfile" -deps tool > /dev/null; } || failed="$failed $modfile"
+done
+git diff --exit-code -- tools || failed="$failed tools-sums"
 if [ -n "$failed" ]; then echo "failed:$failed" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
