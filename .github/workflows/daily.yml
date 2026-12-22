@@ -26,7 +26,7 @@ permissions:
   actions: read
 jobs:
   nightly:
-    uses: birdtable/ci/.github/workflows/go-nightly.yml@4fd87015dc8c24fac38f2cf29ba79f15dc496982 # main
+    uses: birdtable/ci/.github/workflows/go-nightly.yml@main
     with:
       fetch-depth: 0
       prepare: .github/ci/prepare.sh
@@ -37,12 +37,12 @@ jobs:
       vuln-goos: '["darwin", "linux", "windows"]'
       count: '3'
       fuzztime: 3m
-  verdict:
+  nightly-verdict:
     if: always()
     needs: nightly
     runs-on: ubuntu-latest
     steps:
-      - uses: birdtable/ci/actions/verdict@4fd87015dc8c24fac38f2cf29ba79f15dc496982 # main
+      - uses: birdtable/ci/actions/verdict@main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true

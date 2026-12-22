@@ -104,7 +104,8 @@ func TestWorkflowTextCutsACommentOutsideABlockAlone(t *testing.T) {
 }
 
 // TestEveryWorkflowIsPinnedReadOnlyAndHoldsNoSecret holds each workflow in .github/workflows to the
-// shape a public library's CI keeps: every action it uses is pinned by a full commit sha, its token
+// shape a public library's CI keeps: every action it uses is pinned by a full commit sha, but
+// birdtable/ci's own, which may be at main (see pinnedOrOurMain), its token
 // reads the repository's contents alone, it takes no secret, and it never runs under
 // pull_request_target, which would hand a pull request's code a token.
 //
@@ -116,12 +117,11 @@ func TestEveryWorkflowIsPinnedReadOnlyAndHoldsNoSecret(t *testing.T) {
 	if err != nil || len(files) < 2 {
 		t.Fatalf("workflows: %v, %v, and want test.yml, public-text.yml and release-tier.yml at least", files, err)
 	}
-	pinned := regexp.MustCompile(`@[0-9a-f]{40}\b`)
 	for _, f := range files {
 		name := filepath.Base(f)
 		text := workflowText(t, name)
 		for line := range strings.Lines(text) {
-			if _, uses, ok := strings.Cut(line, "uses:"); ok && !pinned.MatchString(uses) {
+			if _, uses, ok := strings.Cut(line, "uses:"); ok && !pinnedOrOurMain(uses) {
 				t.Errorf("%s: %q is not pinned by a full commit sha", name, strings.TrimSpace(line))
 			}
 		}
@@ -130,6 +130,38 @@ func TestEveryWorkflowIsPinnedReadOnlyAndHoldsNoSecret(t *testing.T) {
 		}
 		if strings.Contains(text, "write") || strings.Contains(text, "pull_request_target") || namesASecret(name, text) {
 			t.Errorf("%s: it names write, pull_request_target or a secret", name)
+		}
+	}
+}
+
+// pinnedOrOurMain reports whether uses, the rest of a line after "uses:", is pinned by a full commit
+// sha, or is exactly birdtable/ci/<path>@main to the end of the line. No other owner, repository or
+// branch may float.
+func pinnedOrOurMain(uses string) bool {
+	return regexp.MustCompile(`@[0-9a-f]{40}\b`).MatchString(uses) ||
+		regexp.MustCompile(`^ birdtable/ci/[A-Za-z0-9._/-]+@main$`).MatchString(strings.TrimRight(uses, "\r\n"))
+}
+
+// TestOnlyBirdtableCIMayFloatAtMain holds the pin guard above red on every floating ref but the one it
+// allows.
+//
+// What it costs when this fails: a moved branch or tag of another's action runs in CI.
+func TestOnlyBirdtableCIMayFloatAtMain(t *testing.T) {
+	t.Parallel()
+	sha := strings.Repeat("ab12", 10)
+	for uses, want := range map[string]bool{
+		" birdtable/ci/actions/verdict@main\n":                true,
+		" birdtable/ci/.github/workflows/go-lib.yml@main\r\n": true,
+		" actions/checkout@" + sha + " # v7\n":                true,
+		" other/ci/actions/verdict@main\n":                    false,
+		" birdtable/other/actions/verdict@main\n":             false,
+		" birdtable/ci/actions/verdict@dev\n":                 false,
+		" birdtable/ci/x@main-2\n":                            false,
+		" birdtable/ci/actions/verdict@main # later\n":        false,
+		" actions/checkout@v7\n":                              false,
+	} {
+		if got := pinnedOrOurMain(uses); got != want {
+			t.Errorf("%q: pinnedOrOurMain = %v, and wants %v", uses, got, want)
 		}
 	}
 }
