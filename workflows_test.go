@@ -135,10 +135,10 @@ func TestEveryWorkflowIsPinnedReadOnlyAndHoldsNoSecret(t *testing.T) {
 }
 
 // pinnedOrOurMain reports whether uses, the rest of a line after "uses:", is pinned by a full commit
-// sha, or is exactly birdtable/ci/<path>@main to the end of the line. No other owner, repository or
-// branch may float.
+// sha right after its own @, or is exactly birdtable/ci/<path>@main to the end of the line. No other
+// owner, repository or branch may float.
 func pinnedOrOurMain(uses string) bool {
-	return regexp.MustCompile(`@[0-9a-f]{40}\b`).MatchString(uses) ||
+	return regexp.MustCompile(`^ [^ #@]+@[0-9a-f]{40}( |$)`).MatchString(strings.TrimRight(uses, "\r\n")) ||
 		regexp.MustCompile(`^ birdtable/ci/[A-Za-z0-9._/-]+@main$`).MatchString(strings.TrimRight(uses, "\r\n"))
 }
 
@@ -161,6 +161,7 @@ func TestOnlyBirdtableCIMayFloatAtMain(t *testing.T) {
 		" actions/checkout@v7 # birdtable/ci/x@main\n":        false,
 		" birdtable/ci/actions/verdict@main # later\n":        false,
 		" actions/checkout@v7\n":                              false,
+		" actions/checkout@v7 # was x@" + sha + "\n":          false,
 	} {
 		if got := pinnedOrOurMain(uses); got != want {
 			t.Errorf("%q: pinnedOrOurMain = %v, and wants %v", uses, got, want)
