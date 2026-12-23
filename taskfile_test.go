@@ -1461,7 +1461,7 @@ func TestCILinesAreUnder100Characters(t *testing.T) {
 // TestTheHooksTaskArmsTheClone holds the hooks task to hatch hook arm, the pinned hatch's, with a
 // timeout that guards a hang, and the leak task, which pre-push runs on demand, to hatch leak with
 // the names list's variable, as the hook's own leak has it. The hook itself is held by
-// TestPrePushRunsTheArmedCheckAndTheArmedHatchWhateverTheRemote.
+// TestThePrePushHookIsHatchsShim.
 //
 // What it costs when this fails: task hooks points the clone at a folder a branch can change, so a
 // branch's own hook checks the branch's push; or the private-names list never reaches leak.
