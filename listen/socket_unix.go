@@ -20,11 +20,6 @@ import (
 	"github.com/gofrs/flock"
 )
 
-// sunPath is the most bytes a Unix socket's path may have on this platform:
-// its sun_path, as the kernel's sockaddr_un has it, less the NUL that ends it.
-// Linux's is 108, so 107; macOS's and the BSDs' are 104, so 103.
-const sunPath = len(syscall.RawSockaddrUnix{}.Path) - 1
-
 // unixNet is a Unix socket's network, as net names it.
 const unixNet = "unix"
 

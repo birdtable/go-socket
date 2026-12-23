@@ -53,6 +53,13 @@ client is told, `SSH_AUTH_SOCK` among them. `name` is one plain name: empty (`Er
 `.`, `..`, a `/` or `\`, a NUL, and on Windows a trailing dot or space are refused, quoting it.
 `Local` makes nothing and doesn't look at the folder.
 
+`Room(folder)` is for a socket another program binds: how many bytes its name may have directly in
+`folder`, made absolute, on this system. Zero or less is no room. A program that gives a tool a
+folder for its sockets asks it first, since a path that is too long fails in the tool, as "invalid
+argument". The limit is 103 bytes for the whole path on macOS and the BSDs and 107 on Linux and
+Windows. A socket of `Listen`'s own needs more, for its private name: `Local` answers for that.
+`Room` says nothing about a named pipe, makes nothing and doesn't look at the folder either.
+
 ## A Unix socket
 
 On Unix, `Listen(ctx, path)` holds the lock file `<path>.lock` for the listener's life, and decides
