@@ -1,5 +1,3 @@
-//go:build unix
-
 package listen
 
 import (
@@ -12,7 +10,8 @@ import (
 )
 
 // A relative folder that cannot be made absolute, as the folder the program is in was removed, is
-// an error that quotes it, and no room.
+// an error that quotes it, and no room. On Linux alone: macOS still gives the path of a folder that
+// was removed, so nothing fails there, and Room's own code is the same on both.
 //
 // What it costs when this fails: a program is told a room worked out from half a path, and gives
 // a tool a folder its sockets do not fit in.
