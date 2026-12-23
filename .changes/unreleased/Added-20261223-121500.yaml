@@ -1,0 +1,3 @@
+kind: Added
+body: '`listen.Room(folder)` is how many bytes the name of a Unix socket may have directly in `folder`, made absolute, on this system: what the address of a socket holds, less the folder and one separator. Zero or less is no room. It is for a socket another program binds, such as one a tool makes in a folder it is given; a socket of `listen.Listen` needs more, for its private name, and `listen.Local` answers for that. It answers on Windows too, for a Unix socket there, and says nothing about a named pipe. It makes nothing and looks at nothing on the disk, and its one error is a folder that cannot be made absolute.'
+time: 2026-12-23T12:15:00.000000+00:00

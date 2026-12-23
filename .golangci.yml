@@ -1087,6 +1087,14 @@ linters:
       - path: ^listen/listen_unix_test\.go$
         linters: [forbidigo]
         source: "t\\.Skip\\(\"root writes every file\"\\)"
+      # arch.ports.24: how long a Unix socket's path may be is written only in
+      # syscall's own type, and Room answers it on Windows too, so the constant
+      # moved out of socket_unix.go, whose own import is older than new-from-rev
+      # above. The one file and the one import line.
+      - path: ^listen/room\.go$
+        linters: [depguard]
+        text: "arch\\.ports\\.24:"
+        source: "^\\t\"syscall\"$"
       # arch.ports.24: the screen of a pipe's SIDs, moved out of peer/peer_windows.go so
       # listen asks the same one: peer's own import is older than new-from-rev above, and
       # the moved line is new to it. The one file and the one import line, x/sys/windows
