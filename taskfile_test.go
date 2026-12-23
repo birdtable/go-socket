@@ -1600,18 +1600,19 @@ func TestAMemberThatBuildsOrDownloadsHasATimeoutThatGuardsAHang(t *testing.T) {
 }
 
 // TestTheReleasePartsAreExactlyReleasesMembers holds release-test, release-static and
-// release-module, the three parts the release tier runs on Windows and macOS, to release's
-// members: between them their members tasks name each task of release-members once but
+// release-module, the three parts the release tier runs on ubuntu-latest, Windows and macOS, to
+// release's members: between them their members tasks name each task of release-members once but
 // lint-release, and nothing else. lint-release lints every GOOS, which answers the same on any
-// host, so it runs on Linux alone, in release whole, and in no part. Each part checks VERSION
-// first and clears .task/pass, as release does. release-tier.yml runs release whole on the two
-// Linux runners and the three parts on windows-latest, windows-11-arm and macos-latest, each
-// under a timeout of 10 minutes, and no other task.
+// host, so it runs once, in release whole, and in no part. Each part checks VERSION first and
+// clears .task/pass, as release does. release-tier.yml runs release whole on ubuntu-24.04-arm
+// alone and the three parts on ubuntu-latest, windows-latest, windows-11-arm and macos-latest,
+// each under a timeout of 10 minutes, and no other task.
 //
-// What it costs when this fails: a member added to release runs on Linux alone, or a part runs a
-// check release does not, so the release tier on Windows and macOS proves a different tier from
-// the one release names; or lint-release runs on Windows and macOS again, where release-static
-// ran past CI's 10-minute cap on macos-latest (run 49705939242), or another job runs past it.
+// What it costs when this fails: a member added to release runs on ubuntu-24.04-arm alone, or a
+// part runs a check release does not, so the release tier on the other four proves a different
+// tier from the one release names; or lint-release runs in release-static again, which ran past
+// CI's 10-minute cap on macos-latest (run 49705939242), or nowhere; or release runs whole on
+// ubuntu-latest again, where the job took 584 s of that cap's 600 (run 51183127465).
 func TestTheReleasePartsAreExactlyReleasesMembers(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("Taskfile.yml")
@@ -1647,7 +1648,7 @@ func TestTheReleasePartsAreExactlyReleasesMembers(t *testing.T) {
 		}
 	}
 	if slices.Contains(split, "lint-release") {
-		t.Errorf("a part runs lint-release, which runs on Linux alone, in release whole")
+		t.Errorf("a part runs lint-release, which runs once, in release whole")
 	}
 	split = append(split, "lint-release")
 	slices.Sort(release)
@@ -1669,9 +1670,8 @@ func TestTheReleasePartsAreExactlyReleasesMembers(t *testing.T) {
 	if err := json.Unmarshal([]byte(m[1]), &checks); err != nil {
 		t.Fatalf("release-tier.yml's extra-checks: %v", err)
 	}
-	linux := []string{"ubuntu-latest", "ubuntu-24.04-arm"}
-	others := []string{"windows-latest", "windows-11-arm", "macos-latest"}
-	want := []check{{"release", linux, 10}}
+	others := []string{"ubuntu-latest", "windows-latest", "windows-11-arm", "macos-latest"}
+	want := []check{{"release", []string{"ubuntu-24.04-arm"}, 10}}
 	for _, part := range parts {
 		want = append(want, check{part, others, 10})
 	}

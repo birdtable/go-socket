@@ -169,14 +169,15 @@ tasks:
       - size
 
   # release-test, release-static and release-module are release's members in three parts, VERSION its
-  # tag, for the release tier's Windows and macOS jobs: CI holds every job to 10 minutes, and release
-  # whole took 617 s on windows-11-arm, 519 s on macos-latest and 417 s on windows-latest before the
-  # job's own setup (release-tier run 48511089750). The parts follow that run's long poles: the race
-  # tests in one, lint-release with the other checks that read the code in the second, and the build
-  # for each system with the module's checks in the third, so lint-release and systems, which each
-  # build for every system, do not share a runner. Between them they hold release-members' tasks,
-  # each once (TestTheReleasePartsAreExactlyReleasesMembers). tidy, then verify, run before the
-  # members of release and of release-module, and are in no list of members. Linux runs release whole.
+  # tag, for the release tier's ubuntu-latest, Windows and macOS jobs: CI holds every job to 10
+  # minutes, and release whole took 617 s on windows-11-arm, 519 s on macos-latest and 417 s on
+  # windows-latest before the job's own setup (release-tier run 48511089750), and 508 s on
+  # ubuntu-latest, 584 s with it (run 51183127465). The parts follow the first run's long poles: the
+  # race tests in one, the checks that read the code in the second, and the build for each system with
+  # the module's checks in the third. Between them they hold release-members' tasks but lint-release,
+  # each once (TestTheReleasePartsAreExactlyReleasesMembers). ubuntu-24.04-arm runs release whole, the
+  # one job that runs lint-release. tidy, then verify, run before the members of release and of
+  # release-module, and are in no list of members.
   release-test:
     desc: "release's race tests, VERSION its tag: test-release and release-tests. One of the three parts of release."
     requires:
@@ -195,7 +196,7 @@ tasks:
       - release-tests
 
   release-static:
-    desc: "release's checks that read the code, VERSION its tag: fmt, the Taskfile's tests, the API, gorelease and the count. One of the three parts of release; lint-release, a lint of every GOOS that answers the same on any host, runs in release whole on Linux alone."
+    desc: "release's checks that read the code, VERSION its tag: fmt, the Taskfile's tests, the API, gorelease and the count. One of the three parts of release; lint-release, a lint of every GOOS that answers the same on any host, runs once, in release whole."
     requires:
       vars: [VERSION]
     cmds:
