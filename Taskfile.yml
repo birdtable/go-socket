@@ -81,10 +81,10 @@ vars:
 tasks:
   # hooks is hatch hook arm: it installs origin/main's hooks/ into the clone's git dir, with the
   # hatch origin/main's tools/hatch.mod and tools/hatch.sum pin beside them, and points
-  # core.hooksPath there, for the clone and every worktree of it. No branch's own hook or pin then
-  # runs in that clone, and checking a branch out runs none of its code. The hook refuses a push
-  # from a clone not armed with origin/main's hooks and pin: run it again after main's hooks/ or
-  # that pin moves (CONTRIBUTING.md).
+  # core.hooksPath there, for the clone and every worktree of it. No branch's own hook then runs in
+  # that clone, and checking a branch out runs none of its code. The hook, hatch's shim, runs the
+  # hatch the checked-out tree pins, and refuses a pin that is not origin/main's or a verified
+  # upgrade of it. Run it again after main's hooks/ or that pin moves (CONTRIBUTING.md).
   hooks:
     desc: Arm the clone with origin/main's pre-push hook and pinned hatch, once per clone and after main's hook or pin moves.
     cmds:
@@ -112,9 +112,9 @@ tasks:
   # and has no budget row. The race tests, lint, api, vuln and the rest run in CI on the pull
   # request (.github/workflows/test.yml): the tests on Linux, macOS and Windows, which are what a
   # pull request lands on, and the rest on Linux, by GOOS for each system. The hook
-  # (hooks/pre-push) runs the same leak with the armed hatch beside it, origin/main's, under hatch
-  # hook, which gives it HATCH_HOOK_REFS, the refs pushed; this task runs it with the hatch the
-  # tree pins, on demand. GRAGAS_NAMES_FILE, the private-names list, is kept for leak by the hook,
+  # (hooks/pre-push, hatch's shim) runs the same leak with the hatch the tree pins, under hatch
+  # hook, which gives it HATCH_HOOK_REFS, the refs pushed, and then gofmt -l; this task runs the
+  # leak alone, on demand. GRAGAS_NAMES_FILE, the private-names list, is kept for leak by the hook,
   # and a push with it unset is refused by hatch leak. hatch leak builds and vets nothing: CI's
   # checks job does, by GOOS for each system.
   pre-push:

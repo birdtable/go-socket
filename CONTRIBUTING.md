@@ -14,20 +14,24 @@ go tool -modfile=tools/task.mod task pre-push   # the leak tier the hook runs, o
 
 `go test ./...` runs the tests alone.
 
-The pre-push hook runs hatch's leak tier alone: it reads what the push adds for a changed hook, a
-public-text hit, a name on the private list and a credential. It builds, vets and tests nothing.
-It needs `GRAGAS_NAMES_FILE` set to the private-names list's path, and refuses a push without it.
+The pre-push hook runs hatch's leak tier, then `gofmt -l`: it reads what the push adds for a changed
+hook, a public-text hit, a name on the private list and a credential, and refuses a tree with a file
+gofmt would change. It builds, vets and tests nothing of the library's. It needs `GRAGAS_NAMES_FILE` set to the private-names list's path, and refuses a push without it.
 The build and vet, the race tests, lint, the API check, the vulnerability check and the rest run
 in CI on the pull request: the tests on Linux, macOS and Windows, and every other check on Linux,
 reading darwin, windows and linux by `GOOS`. A pull request lands on a green run of both.
 
-`task hooks` is `hatch hook arm`. It copies origin/main's `hooks/` into the clone's git dir, builds
-the hatch origin/main's `tools/hatch.mod` and `tools/hatch.sum` pin beside it, and points
+`task hooks` is `hatch hook arm`. It copies origin/main's `hooks/` into the clone's git dir and points
 `core.hooksPath` there, for the clone and its worktrees. It never reads the work tree, so checking
-out, merging or rebasing a branch runs none of that branch's hooks, and the push of a branch is
-checked by main's hook and main's hatch, never the branch's own. The hook runs `hatch hook armed`
-first and refuses a push from a clone not armed with origin/main's hooks and pin, naming the
-command that arms it: run `task hooks` again after main's `hooks/` or hatch pin moves.
+out, merging or rebasing a branch runs none of that branch's hooks. Run it again after main's
+`hooks/` or hatch pin moves; `hatch hook armed` says whether the clone is armed.
+
+`hooks/pre-push` is hatch's own shim, byte for byte what `hatch hook shim` prints, and a test holds it
+to that. It runs the hatch the checked-out tree's `tools/hatch.mod` pins, and refuses the push where
+that file or `tools/hatch.sum` is not origin/main's, unless it is an upgrade to a newer hatch release
+that the public checksum database vouches for. So a branch behind main's hatch pin takes main before
+it pushes. A `vendor/` folder, a `replace` in the pin and a birdtable module at no release are refused
+too. To change what a push checks, move the pin, never the hook.
 
 ## Pull requests
 
