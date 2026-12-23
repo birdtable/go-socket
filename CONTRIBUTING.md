@@ -21,8 +21,8 @@ The build and vet, the race tests, lint, the API check, the vulnerability check 
 in CI on the pull request: the tests on Linux, macOS and Windows, and every other check on Linux,
 reading darwin, windows and linux by `GOOS`. A pull request lands on a green run of both.
 
-`task hooks` is `hatch hook arm`. It copies origin/main's `hooks/` into the clone's git dir and points
-`core.hooksPath` there, for the clone and its worktrees. It never reads the work tree, so checking
+`task hooks` is `hatch hook arm`. It copies origin/main's `hooks/` into the clone's git dir, builds the
+hatch main pins beside them, and points `core.hooksPath` there, for the clone and its worktrees. It never reads the work tree, so checking
 out, merging or rebasing a branch runs none of that branch's hooks. Run it again after main's
 `hooks/` or hatch pin moves; `hatch hook armed` says whether the clone is armed.
 
