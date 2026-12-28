@@ -48,6 +48,7 @@ linters:
     - gocyclo # code.idioms.4
     - godoclint # code.comments.4
     - gomoddirectives # go.layout.3
+    - gomodguard_v2 # supply.intake.6
     - gosec # supply.scans.3
     - govet # code.format.2
     - iface # arch.ports.10
