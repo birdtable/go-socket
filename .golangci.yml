@@ -319,7 +319,7 @@ linters:
             - pkg: github.com/birdtable/go-socket/listen
               desc: "layers.yaml: dial does not import listen; its tests alone may"
         # layers.yaml: internal/pipe is the rule for a Windows pipe's name, which
-        # listen, peer and dial share: they alone import it, and it imports none of
+        # listen, peer, dial and pipename share: they alone import it, and it imports none of
         # them, nor the access list's screen.
         layer-pipe:
           files: ["**/internal/pipe/**"]
@@ -335,10 +335,10 @@ linters:
             - pkg: github.com/birdtable/go-socket/internal/pipeaccess
               desc: "layers.yaml: internal/pipe does not import internal/pipeaccess"
         layer-pipe-users:
-          files: ["$all", "!**/listen/**", "!**/peer/**", "!**/dial/**"]
+          files: ["$all", "!**/listen/**", "!**/peer/**", "!**/dial/**", "!**/pipename/**"]
           deny:
             - pkg: github.com/birdtable/go-socket/internal/pipe
-              desc: "layers.yaml: internal/pipe is imported by listen, peer and dial only"
+              desc: "layers.yaml: internal/pipe is imported by listen, peer, dial and pipename only"
         # layers.yaml: internal/pipeaccess is the screen of a Windows pipe's access
         # list, which listen and peer share: they alone import it, and it imports none
         # of the packages.
@@ -358,6 +358,20 @@ linters:
           deny:
             - pkg: github.com/birdtable/go-socket/internal/pipeaccess
               desc: "layers.yaml: internal/pipeaccess is imported by listen and peer only"
+        # layers.yaml: pipename imports internal/pipe and the standard library alone, and
+        # its tests go-testkit; listen and the second consumer alone import it.
+        layer-pipename:
+          files: ["**/pipename/**"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-socket/internal/pipe$
+            - github.com/birdtable/go-testkit
+        layer-pipename-users:
+          files: ["$all", "!**/listen/**", "!**/internal/second/**"]
+          deny:
+            - pkg: github.com/birdtable/go-socket/pipename
+              desc: "layers.yaml: pipename is imported by listen only"
         # layers.yaml: internal/cmd/gate, internal/cmd/measure,
         # internal/cmd/testexec and internal/cmd/testred, the repo's tasks,
         # import the standard library alone, their tests included.

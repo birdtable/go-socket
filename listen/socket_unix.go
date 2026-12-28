@@ -403,7 +403,3 @@ func removeIfStill(path string, was fs.FileInfo) error {
 	}
 	return os.Remove(path)
 }
-
-// isPipe is IsPipe off Windows: no name is a pipe's here, and Listen refuses one
-// with ErrPipeName.
-func isPipe(string) bool { return false }

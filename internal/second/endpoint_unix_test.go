@@ -14,6 +14,7 @@ import (
 	"github.com/birdtable/go-socket/dial"
 	"github.com/birdtable/go-socket/listen"
 	"github.com/birdtable/go-socket/peer"
+	"github.com/birdtable/go-socket/pipename"
 )
 
 // endpoint is the shop's socket: group-readable (0640, not our 0600), in the
@@ -32,6 +33,9 @@ func endpoint(t *testing.T, ctx context.Context) (*listen.Listener, func(context
 		opts = append(opts, listen.SocketGroup(g.Name))
 	} else {
 		t.Logf("the process's group has no name here (%v), so the socket keeps its group", err)
+	}
+	if pipename.IsPipe(sock) {
+		t.Fatalf("IsPipe(%q) is true for the shop's socket", sock)
 	}
 	l, err := listen.Listen(ctx, sock, opts...)
 	if err != nil {

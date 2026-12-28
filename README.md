@@ -106,9 +106,10 @@ socket itself and serves until interrupted.
 | [`peer`](https://pkg.go.dev/github.com/birdtable/go-socket/peer) | Says which user, and on Linux which process, is at the other end of a Unix socket, or which account is on a named pipe, and closes connections from anyone you don't trust. Built on [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys) for the kernel's answer, and [`Microsoft/go-winio`](https://github.com/microsoft/go-winio) for named pipes. |
 | [`dial`](https://pkg.go.dev/github.com/birdtable/go-socket/dial) | Dials a socket or named pipe on this machine, and says when nothing is serving there. `Until` waits for a service to come up, and `Client` gives an HTTP client that reaches it. Local addresses only, not the network. Built on `net`, and on Windows on `peer`'s pipe dial. |
 | [`caller`](https://pkg.go.dev/github.com/birdtable/go-socket/caller) | Reads who a front you trust, such as `tailscale serve` or a login proxy, says sent an HTTP request. It's about requests, not `runtime.Caller`'s stack frames. Built on the standard library alone. |
+| [`pipename`](https://pkg.go.dev/github.com/birdtable/go-socket/pipename) | Says whether an address is a Windows named pipe's name, for a program that makes no listener itself. It links no network package. Built on the standard library's `strings` alone. |
 
-No package imports another except `dial`, which dials a named pipe through `peer`, so use any of
-them alone or together. Each package's folder has a README that says what its calls promise.
+Two packages import another: `dial` dials a named pipe through `peer`, and `listen` asks `pipename`
+what a pipe's name is. Use any of them alone or together. Each package's folder has a README that says what its calls promise.
 
 [`birdtable/go-testkit`](https://github.com/birdtable/go-testkit) is for go-socket's own tests: no public package imports it.
 

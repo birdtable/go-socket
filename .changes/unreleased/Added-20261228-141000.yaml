@@ -1,0 +1,3 @@
+kind: Added
+body: '`pipename.IsPipe(addr)`, in the new package `pipename`, says whether `addr` is a name `listen.Listen` takes as a named pipe''s on this system: on Windows `\\.\pipe\` and then a plain name, and on every other system no name at all. It is the same answer as `listen.IsPipe`, which calls it now, for a program that makes no listener itself: `pipename` links nothing beyond what `strings` links, so no `net`, no `crypto/tls` and no library, and a test holds that on Linux, macOS and Windows.'
+time: 2026-12-28T14:10:00.000000+00:00

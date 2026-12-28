@@ -38,3 +38,6 @@ packages:
     banned_calls:
       - "github.com/Microsoft/go-winio.DialPipe"
       - "github.com/Microsoft/go-winio.DialPipeContext"
+  - package: "pipename"
+    job: "say whether an address is a Windows named pipe's name, linking no network package"
+    banned_calls: []

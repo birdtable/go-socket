@@ -30,6 +30,8 @@ import (
 	"net"
 	"os"
 	"slices"
+
+	"github.com/birdtable/go-socket/pipename"
 )
 
 // Listener is one place the program answers, its name, and whether it is a
@@ -78,13 +80,14 @@ var ErrPipeName = errors.New(`a pipe's name on Windows is \\.\pipe\ and then a n
 // system: on Windows, \\.\pipe\, in any case, and then a name with no \, / or
 // NUL in it that does not end in a dot or a space; on every other system, no
 // name at all. Listen asks it too, so the two never differ. It reads the name
-// alone: a pipe may be there already, or none.
+// alone: a pipe may be there already, or none. It is pipename.IsPipe, which a
+// program that makes no listener asks without linking this package.
 //
 // False does not mean a path. \\.\pipe\a\b, another machine's
 // \\server\pipe\app, a TCP address and an empty name are none of them a pipe's
 // name here, and not a socket's path either: a program that treats what is left
 // as a file's path hands it to a check that refuses a device path first.
-func IsPipe(addr string) bool { return isPipe(addr) }
+func IsPipe(addr string) bool { return pipename.IsPipe(addr) }
 
 // ErrNoAddress is Listen given an empty address, which names neither a path
 // nor a TCP address: nothing is made.
