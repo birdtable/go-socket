@@ -318,8 +318,9 @@ linters:
           deny:
             - pkg: github.com/birdtable/go-socket/listen
               desc: "layers.yaml: dial does not import listen; its tests alone may"
-        # layers.yaml: internal/pipe is what listen, peer and dial share of a Windows
-        # pipe: they alone import it, and it imports none of them.
+        # layers.yaml: internal/pipe is the rule for a Windows pipe's name, which
+        # listen, peer and dial share: they alone import it, and it imports none of
+        # them, nor the access list's screen.
         layer-pipe:
           files: ["**/internal/pipe/**"]
           deny:
@@ -331,11 +332,32 @@ linters:
               desc: "layers.yaml: internal/pipe does not import listen"
             - pkg: github.com/birdtable/go-socket/peer
               desc: "layers.yaml: internal/pipe does not import peer"
+            - pkg: github.com/birdtable/go-socket/internal/pipeaccess
+              desc: "layers.yaml: internal/pipe does not import internal/pipeaccess"
         layer-pipe-users:
           files: ["$all", "!**/listen/**", "!**/peer/**", "!**/dial/**"]
           deny:
             - pkg: github.com/birdtable/go-socket/internal/pipe
               desc: "layers.yaml: internal/pipe is imported by listen, peer and dial only"
+        # layers.yaml: internal/pipeaccess is the screen of a Windows pipe's access
+        # list, which listen and peer share: they alone import it, and it imports none
+        # of the packages.
+        layer-pipeaccess:
+          files: ["**/internal/pipeaccess/**"]
+          deny:
+            - pkg: github.com/birdtable/go-socket/caller
+              desc: "layers.yaml: internal/pipeaccess does not import caller"
+            - pkg: github.com/birdtable/go-socket/dial
+              desc: "layers.yaml: internal/pipeaccess does not import dial"
+            - pkg: github.com/birdtable/go-socket/listen
+              desc: "layers.yaml: internal/pipeaccess does not import listen"
+            - pkg: github.com/birdtable/go-socket/peer
+              desc: "layers.yaml: internal/pipeaccess does not import peer"
+        layer-pipeaccess-users:
+          files: ["$all", "!**/listen/**", "!**/peer/**"]
+          deny:
+            - pkg: github.com/birdtable/go-socket/internal/pipeaccess
+              desc: "layers.yaml: internal/pipeaccess is imported by listen and peer only"
         # layers.yaml: internal/cmd/gate, internal/cmd/measure,
         # internal/cmd/testexec and internal/cmd/testred, the repo's tasks,
         # import the standard library alone, their tests included.
@@ -1101,7 +1123,7 @@ linters:
       # the moved line is new to it. The one file and the one import line, x/sys/windows
       # for StringToSid, IsWellKnown and the rights' names; it ends when a platform library
       # screens a SID.
-      - path: ^internal/pipe/access_windows\.go$
+      - path: ^internal/pipeaccess/access_windows\.go$
         linters: [depguard]
         text: "arch\\.ports\\.24:"
         source: "^\\t\"golang\\.org/x/sys/windows\"$"

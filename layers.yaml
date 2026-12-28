@@ -6,7 +6,8 @@
 # through it and have a second account dial listen's pipe, so they import both,
 # a test-only exception as dial's tests' import of listen is; each
 # library is imported by the package its row names alone, internal/pipe is
-# imported by listen, peer and dial alone and imports none of them, only
+# imported by listen, peer and dial alone and imports none of them,
+# internal/pipeaccess by listen and peer alone and imports none of them, only
 # a test imports github.com/birdtable/go-testkit, the environment every
 # package's tests start from, and internal/cmd/gate, internal/cmd/measure,
 # internal/cmd/testexec and internal/cmd/testred import the standard library
@@ -21,15 +22,23 @@ layers:
     packages:
       - internal/pipe
     may: []
+    external: []
+    holds: "the rule for a Windows pipe's name"
+    why: "listen and peer both make a pipe and dial opens one, and none of the three may import another for it, so the rule they must agree on is written here once; it reads a string and needs the standard library alone"
+  - layer: shared
+    packages:
+      - internal/pipeaccess
+    may: []
     external:
       - golang.org/x/sys/windows
-    holds: "the rule for a Windows pipe's name, and the one screen of the accounts a pipe's access list may name, with the rights each gets"
-    why: "listen and peer both make a pipe and dial opens one, and none of the three may import another for it, so what they must agree on is written here once; a SID is parsed and known through x/sys/windows, in access_windows.go alone; nothing else is needed"
+    holds: "the one screen of the accounts a Windows pipe's access list may name, with the rights each gets"
+    why: "listen and peer both make a pipe, and neither may import the other for it, so what they must agree on is written here once, apart from the name's rule, which needs no library; a SID is parsed and known through x/sys/windows, in access_windows.go alone; nothing else is needed"
   - layer: leaf
     packages:
       - listen
     may:
       - internal/pipe
+      - internal/pipeaccess
     external:
       - github.com/bored-engineer/go-launchd
       - github.com/coreos/go-systemd/v22/activation
@@ -43,6 +52,7 @@ layers:
       - peer
     may:
       - internal/pipe
+      - internal/pipeaccess
     external:
       - golang.org/x/sys/unix
       - golang.org/x/sys/windows

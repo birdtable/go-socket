@@ -13,17 +13,18 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/birdtable/go-socket/internal/pipe"
+	"github.com/birdtable/go-socket/internal/pipeaccess"
 )
 
 // impersonateNamedPipeClient is the one call peer makes that x/sys does not
 // wrap, loaded from System32 alone, once, as x/sys loads its own.
 var impersonateNamedPipeClient = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient") //nolint:gochecknoglobals // arch.ports.12: a proc is loaded once, as x/sys keeps its own
 
-// The rights of a pipe's access list. pipe.ClientAccess, what each listed SID
+// The rights of a pipe's access list. pipeaccess.ClientAccess, what each listed SID
 // may do, holds no FILE_CREATE_PIPE_INSTANCE, the right to make a server end.
 const (
 	// clientAccess is what each listed SID may do, and all DialPipe asks for.
-	clientAccess = pipe.ClientAccess
+	clientAccess = pipeaccess.ClientAccess
 	// listenerAccess is the pipe's owner's: go-winio opens the
 	// pipe again, for reading and writing, to make the next server end at each
 	// Accept, which needs the generic rights and 0x4 with them.
@@ -147,12 +148,12 @@ func checkPipeName(name string) error {
 // and sids alone may open, protected so nothing is inherited into it:
 // SYSTEM's entry, owner's with listenerAccess, then one entry per SID with
 // clientAccess, in order. A SID that is owner as well keeps both entries, and
-// owner's rights with them. Each SID is screened by pipe.Entries.
+// owner's rights with them. Each SID is screened by pipeaccess.Entries.
 func pipeSDDL(owner string, sids []string) (string, error) {
 	if len(sids) == 0 {
 		return "", errNoSID
 	}
-	listed, err := pipe.Entries(sids)
+	listed, err := pipeaccess.Entries(sids)
 	if err != nil {
 		return "", err
 	}
