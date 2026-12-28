@@ -1,16 +1,19 @@
 # go-socket's layer table: the one place its packages and what they may import
 # are written. .golangci.yml's layer rows (depguard) hold the tree to it, on
 # every system's files and the tests: listen, peer and caller never import one
-# another, dial imports peer alone of them, listen in its tests alone, and none
-# of them imports dial but peer's tests, which dial a second account's pipe
-# through it and have a second account dial listen's pipe, so they import both,
-# a test-only exception as dial's tests' import of listen is; each
-# library is imported by the package its row names alone, internal/pipe is
-# imported by listen, peer and dial alone and imports none of them, only
-# a test imports github.com/birdtable/go-testkit, the environment every
-# package's tests start from, and internal/cmd/gate, internal/cmd/measure,
-# internal/cmd/testexec and internal/cmd/testred import the standard library
-# alone, their tests included.
+# another, listen and internal/second, the second consumer, alone import
+# pipename, which imports internal/pipe alone, dial imports peer alone of
+# them, listen in its tests alone, and none of them imports dial but peer's
+# tests, which dial a second account's pipe through it and have a second
+# account dial listen's pipe, so they import both, a test-only exception as
+# dial's tests' import of listen is; each library is imported by the package
+# its row names alone, internal/pipe is imported by listen, peer, dial and
+# pipename alone and imports none of them, internal/pipeaccess by listen and
+# peer alone and imports none of them, only a test imports
+# github.com/birdtable/go-testkit, the environment every package's tests start
+# from, and internal/cmd/gate, internal/cmd/measure, internal/cmd/testexec and
+# internal/cmd/testred import the standard library alone, their tests
+# included.
 # No program reads this file: each row's may and external are written into
 # those depguard rows by hand, so a row added or changed here changes its
 # rows there in the same commit.
@@ -21,15 +24,24 @@ layers:
     packages:
       - internal/pipe
     may: []
+    external: []
+    holds: "the rule for a Windows pipe's name"
+    why: "listen and peer both make a pipe, dial opens one and pipename knows one by its name, and none may import another for the rule, so what they must agree on is written here once; it reads a string and needs the standard library alone"
+  - layer: shared
+    packages:
+      - internal/pipeaccess
+    may: []
     external:
       - golang.org/x/sys/windows
-    holds: "the rule for a Windows pipe's name, and the one screen of the accounts a pipe's access list may name, with the rights each gets"
-    why: "listen and peer both make a pipe and dial opens one, and none of the three may import another for it, so what they must agree on is written here once; a SID is parsed and known through x/sys/windows, in access_windows.go alone; nothing else is needed"
+    holds: "the one screen of the accounts a Windows pipe's access list may name, with the rights each gets"
+    why: "listen and peer both make a pipe, and neither may import the other for it, so what they must agree on is written here once, apart from the name's rule, which needs no library; a SID is parsed and known through x/sys/windows, in access_windows.go alone; nothing else is needed"
   - layer: leaf
     packages:
       - listen
     may:
       - internal/pipe
+      - internal/pipeaccess
+      - pipename
     external:
       - github.com/bored-engineer/go-launchd
       - github.com/coreos/go-systemd/v22/activation
@@ -40,9 +52,18 @@ layers:
     why: "socket activation, by systemd and on macOS by launchd (go-launchd, in activated_darwin.go alone, as its launch_activate_socket call needs assembly this tree refuses), a socket bound with its access before it listens, and a lock file are the reviewed libraries it wraps; on Windows its own listener is go-winio's named pipe, made with its access list, in pipe_windows.go alone; nothing else is needed"
   - layer: leaf
     packages:
+      - pipename
+    may:
+      - internal/pipe
+    external: []
+    holds: "whether an address is a Windows pipe's name"
+    why: "a program that makes no listener asks it without linking net, crypto/tls or a library, so it needs strings and the name's rule, on Windows alone; its own test holds the list of what it links on Linux, macOS and Windows"
+  - layer: leaf
+    packages:
       - peer
     may:
       - internal/pipe
+      - internal/pipeaccess
     external:
       - golang.org/x/sys/unix
       - golang.org/x/sys/windows

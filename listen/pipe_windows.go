@@ -17,6 +17,7 @@ import (
 	winio "github.com/Microsoft/go-winio"
 
 	"github.com/birdtable/go-socket/internal/pipe"
+	"github.com/birdtable/go-socket/internal/pipeaccess"
 )
 
 // pipePrefix is where every pipe name Listen takes starts: a pipe on this
@@ -144,17 +145,13 @@ func noPipeAt(name string) (bool, error) {
 // not name.
 const errorPipeBusy syscall.Errno = 231
 
-// isPipe is IsPipe on Windows: a pipe's name on this machine, as pipe.IsName has
-// it, with no NUL in it, which no name handed to Windows may hold.
-func isPipe(addr string) bool { return pipe.IsName(addr) && !strings.Contains(addr, "\x00") }
-
 // pipeName refuses a name IsPipe says is not a pipe's. A path is refused the
 // same way, since a Unix socket is not what Listen makes here.
 func pipeName(name string) error {
 	if _, ok := pipe.Cut(name); !ok {
 		return fmt.Errorf(`%q: on Windows Listen takes a pipe's name, \\.\pipe\ and then a name, and no path: %w`, name, ErrPipeName)
 	}
-	if !isPipe(name) {
+	if !IsPipe(name) {
 		return fmt.Errorf("%q: %w", name, ErrPipeName)
 	}
 	return nil
@@ -196,7 +193,7 @@ func unixAlone(o listen) error {
 // descriptor is what the pipe is made with: pipeSDDL's owner and access list
 // for the account sid, and nothing else where PipeAccounts was not given;
 // after them, one entry for each SID it named, by the one screen and with the
-// rights peer.ListenPipe's have (pipe.Entries), which hold no making of a
+// rights peer.ListenPipe's have (pipeaccess.Entries), which hold no making of a
 // server end. The account's own entry holds that right, so it is never the
 // one another account gets.
 func descriptor(sid string, accounts *[]string) (string, error) {
@@ -207,7 +204,7 @@ func descriptor(sid string, accounts *[]string) (string, error) {
 	if len(*accounts) == 0 {
 		return "", fmt.Errorf("PipeAccounts was given no SID: %w", fs.ErrInvalid)
 	}
-	named, err := pipe.Entries(*accounts)
+	named, err := pipeaccess.Entries(*accounts)
 	if err != nil {
 		return "", fmt.Errorf("PipeAccounts: %w (%w)", err, fs.ErrInvalid)
 	}

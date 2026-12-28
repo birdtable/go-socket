@@ -12,6 +12,7 @@ import (
 	"github.com/birdtable/go-socket/dial"
 	"github.com/birdtable/go-socket/listen"
 	"github.com/birdtable/go-socket/peer"
+	"github.com/birdtable/go-socket/pipename"
 )
 
 // endpoint is the shop's named pipe, which listen.Listen makes for this
@@ -26,6 +27,9 @@ func endpoint(t *testing.T, ctx context.Context) (*listen.Listener, func(context
 		t.Fatal(err)
 	}
 	name := `\\.\pipe\fernhill-press-` + rand.Text()
+	if !pipename.IsPipe(name) {
+		t.Fatalf("IsPipe(%q) is false for the shop's pipe", name)
+	}
 	l, err := listen.Listen(ctx, name)
 	if err != nil {
 		t.Fatal(err)

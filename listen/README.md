@@ -226,7 +226,8 @@ On Windows, `Listen(ctx, name)` serves a go-winio named pipe in place of a Unix 
   are refused (`fs.ErrInvalid`) and nothing is made. For a Unix socket the option is refused with
   `errors.ErrUnsupported`; a TCP address ignores it.
 - **`IsPipe(addr)`** says whether `Listen` takes `addr` as a pipe's name on this system, and is
-  false for every name off Windows. False does not mean a path: `\\.\pipe\a\b` is neither.
+  false for every name off Windows. False does not mean a path: `\\.\pipe\a\b` is neither. It is
+  `pipename.IsPipe`, which a program that makes no listener asks without linking `listen`.
 - **Elevation is no line**, as it is none for a Unix socket's uid: a process of the same account,
   elevated or not, may dial the pipe, make its next server end and, as its owner, rewrite its
   list.
