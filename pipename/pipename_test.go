@@ -62,9 +62,18 @@ func deps(t *testing.T, goos, pkg string) []string {
 	return strings.Fields(string(out))
 }
 
+// refused says p is a package pipename links on no system, whatever strings links: os, net and what is
+// under it, crypto/tls, and go-winio.
+func refused(p string) bool {
+	const winio = "github.com/Microsoft/go-winio"
+	return p == "os" || p == "crypto/tls" || p == "net" || strings.HasPrefix(p, "net/") ||
+		p == winio || strings.HasPrefix(p, winio+"/")
+}
+
 // pipename's own build, on Linux, macOS and Windows, links no more than strings, what strings
 // links, and the rule for a pipe's name: so no net, no crypto/tls, no os and no library. Its list
-// is held to that of strings, which go list gives, so a new Go version changes both together.
+// is held to that of strings, which go list gives, so a new Go version changes both together, and
+// refused names what may not come in with strings either.
 //
 // What it costs when this fails: a program that asks one question of a name links a network stack
 // for it, and one whose build refuses such packages cannot ask at all.
@@ -82,6 +91,9 @@ func TestPipenameLinksNothingBeyondStringsAndTheNamesRule(t *testing.T) {
 				t.Errorf("pipename on windows does not link %s, so it has a rule of its own", rule)
 			}
 			for _, p := range got {
+				if refused(p) {
+					t.Errorf("pipename on %s links %s, which it may link on no system", goos, p)
+				}
 				if p != self && p != rule && !slices.Contains(std, p) {
 					t.Errorf("pipename on %s links %s, which strings does not", goos, p)
 				}

@@ -1,17 +1,19 @@
 # go-socket's layer table: the one place its packages and what they may import
 # are written. .golangci.yml's layer rows (depguard) hold the tree to it, on
 # every system's files and the tests: listen, peer and caller never import one
-# another, listen alone imports pipename, which imports internal/pipe alone, dial imports peer alone of them, listen in its tests alone, and none
-# of them imports dial but peer's tests, which dial a second account's pipe
-# through it and have a second account dial listen's pipe, so they import both,
-# a test-only exception as dial's tests' import of listen is; each
-# library is imported by the package its row names alone, internal/pipe is
-# imported by listen, peer, dial and pipename alone and imports none of them,
-# internal/pipeaccess by listen and peer alone and imports none of them, only
-# a test imports github.com/birdtable/go-testkit, the environment every
-# package's tests start from, and internal/cmd/gate, internal/cmd/measure,
-# internal/cmd/testexec and internal/cmd/testred import the standard library
-# alone, their tests included.
+# another, listen and internal/second, the second consumer, alone import
+# pipename, which imports internal/pipe alone, dial imports peer alone of
+# them, listen in its tests alone, and none of them imports dial but peer's
+# tests, which dial a second account's pipe through it and have a second
+# account dial listen's pipe, so they import both, a test-only exception as
+# dial's tests' import of listen is; each library is imported by the package
+# its row names alone, internal/pipe is imported by listen, peer, dial and
+# pipename alone and imports none of them, internal/pipeaccess by listen and
+# peer alone and imports none of them, only a test imports
+# github.com/birdtable/go-testkit, the environment every package's tests start
+# from, and internal/cmd/gate, internal/cmd/measure, internal/cmd/testexec and
+# internal/cmd/testred import the standard library alone, their tests
+# included.
 # No program reads this file: each row's may and external are written into
 # those depguard rows by hand, so a row added or changed here changes its
 # rows there in the same commit.

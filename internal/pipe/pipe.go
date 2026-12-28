@@ -1,6 +1,6 @@
-// Package pipe is the rule for a Windows named pipe's name, which listen, peer
-// and dial share. It is written here once, so no two of them can differ on what
-// a pipe's name may be.
+// Package pipe is the rule for a Windows named pipe's name, which listen, peer,
+// dial and pipename share. It is written here once, so no two of them can differ
+// on what a pipe's name may be.
 package pipe
 
 import "strings"
