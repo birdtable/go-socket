@@ -40,7 +40,8 @@ jobs:
       api: 'false'
       # The whole history and its tags: the release task's API and secrets gates read them.
       extra-checks-history: 'true'
-      # prepare.sh sets GOFLAGS and GOPROXY and makes Windows' second account, as test.yml's tests have it.
+      # prepare.sh sets GOFLAGS and GOPROXY, downloads the pinned tools before any task starts, and makes
+      # Windows' second account, as test.yml's tests have it.
       prepare: .github/ci/prepare.sh
       cleanup: .github/ci/cleanup.sh
       # CI holds every job to 10 minutes. ubuntu-24.04-arm runs release whole. The other four, where it
