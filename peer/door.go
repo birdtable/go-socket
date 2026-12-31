@@ -1,5 +1,5 @@
 // Package peer is who is at the other end of a program's connection, as the
-// kernel says: the user, and on Linux the process, on a unix socket, and the
+// kernel says: the user, and on Linux and macOS the process, on a unix socket, and the
 // account on a Windows named pipe that only the accounts a program lists may
 // open (PeerOf, ListenPipe, DialPipe), and a listener that closes every
 // connection whose peer is not among the principals a program trusts as it is

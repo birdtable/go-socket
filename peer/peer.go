@@ -12,10 +12,12 @@ import (
 // Peer is who is at the other end of a local connection, as the kernel
 // recorded it when that end connected. User is a principal: "uid:1000" on
 // Unix (Unix), and on Windows the account's SID as Windows writes it,
-// "S-1-5-21-...-1001". PID is the process that connected, where PIDKnown says the
-// kernel gave one, on Linux alone; it may have ended since and its number gone
-// to another, so it names who connected, never who is there now, and decides
-// nothing.
+// "S-1-5-21-...-1001". PID is the peer's process, where PIDKnown says the
+// kernel gave one, on Linux and macOS. On Linux it is the process that
+// connected. On macOS it is the process that last used the other end, when
+// PeerOf asked, and there is none once that end is closed. Either may have
+// ended since and its number gone to another, so it decides nothing by
+// itself.
 type Peer struct {
 	User     string
 	PID      int
@@ -49,6 +51,12 @@ func (p Peer) UID() (uint32, bool) {
 // every connection on a system peer does not read. ListenPipe and DialPipe are
 // ErrCannotSay off Windows. It wraps errors.ErrUnsupported.
 var ErrCannotSay = fmt.Errorf("the peer of this connection cannot be read here: %w", errors.ErrUnsupported)
+
+// NamesProcess says whether PeerOf on this system asks the kernel for the
+// peer's process: true on Linux and macOS. Where it is true, a Peer with no
+// PIDKnown is one the kernel gave no process for, never a system that cannot,
+// so a program that decides by the process need take nobody's word for it.
+func NamesProcess() bool { return namesProcess }
 
 // PeerOf is the peer at the other end of c, a unix socket, as the kernel
 // recorded it when that end connected: SO_PEERCRED on Linux, LOCAL_PEERCRED on

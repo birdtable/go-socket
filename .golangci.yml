@@ -1141,6 +1141,13 @@ linters:
         linters: [depguard]
         text: "arch\\.ports\\.24:"
         source: "^\\t\"golang\\.org/x/sys/windows\"$"
+      # arch.ports.24: macOS's LOCAL_PEERPID, in a file of its own since x/sys
+      # has no such constant on FreeBSD, which shares peer_bsd.go. The one file
+      # and the one import line.
+      - path: ^peer/peer_pid_darwin\.go$
+        linters: [depguard]
+        text: "arch\\.ports\\.24:"
+        source: "^import \"golang\\.org/x/sys/unix\"$"
       # The register (peer-identity): the three calls through a
       # DLL's proc that x/sys/windows does not wrap, each pinned to its file
       # and to the whole of its own line, from the tab to the brace (and the
