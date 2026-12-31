@@ -61,7 +61,9 @@ the connect is refused does it look at what the path holds, following a link as 
 
 A dial reaches whoever holds the address. On Unix the folder's mode guards the path; on Windows
 any account may make a pipe of a name first. `peer.PeerOf` on a connection from `Local` or
-`Until`, or in a check given to `Client`, names who holds it.
+`Until`, or in a check given to `Client`, names the account that holds it. The process it names
+is sure to be the server's only where the server alone has made and used its listening socket
+(see `peer.Peer`). A check given to `Client` runs before any reply, so it can't wait for one.
 
 Another account's socket is proved on Linux and macOS with a socket whose mode is 0, which
 `connect` refuses as it refuses another account's 0600 socket. On Windows, another account's

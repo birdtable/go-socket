@@ -35,7 +35,8 @@ is told of each refusal.
   the user and the process can be of different processes, and even of different users; the
   one named need not have connected or written the bytes read, nor be the only holder of the
   socket; and on the dialling side it is the server's own only once the server has accepted,
-  which a reply from it shows. It may since have exited and its
+  which a reply from it shows. That wait is macOS's alone: on Linux a reply changes nothing, as
+  the number stays that of the process that called `listen`. It may since have exited and its
   number gone to another, so it decides nothing by itself. `NamesProcess()`
   says whether this system asks the kernel for it. A program that requires a process must
   refuse a peer with none where it is true, since on macOS a peer can bring that about by

@@ -24,7 +24,9 @@ import (
 // another program, which is then the one named. On the dialling side the
 // number is the server's own only once the server has accepted, which a reply
 // from it shows; before that it names whoever last used the listening socket,
-// the process that bound it, say, or launchd. On Linux and macOS alike the
+// the process that bound it, say, or launchd. That wait is macOS's alone: on
+// Linux a reply changes nothing, as the number stays that of the process that
+// called listen. On Linux and macOS alike the
 // process may have ended since and its number gone to another. So PID decides
 // nothing by itself. A program that requires a process must refuse a Peer with
 // no PIDKnown where NamesProcess is true, since on macOS the peer can bring
