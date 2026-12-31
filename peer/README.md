@@ -24,15 +24,22 @@ is told of each refusal.
 
 ## What the calls promise
 
-- **`PeerOf(c)`** is the peer at the other end of a unix socket, as the kernel recorded it
-  when that end connected: `SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on macOS and on FreeBSD (built and vetted there,
-  not yet run). Its
+- **`PeerOf(c)`** is the peer at the other end of a unix socket, as the kernel says it:
+  `SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on macOS and on FreeBSD (built and vetted there,
+  not yet run). The user is recorded when that end connected or, on the dialling side, when
+  the listener called `listen`. Its
   `User` is a principal, `uid:1000` as `Unix(1000)` writes it, and `UID()` reads the uid back
   from that spelling alone. On Linux and macOS it has the process too (`PID`, with `PIDKnown`):
-  on Linux the one that connected, on macOS (`LOCAL_PEERPID`) the one that last used the other
-  end when `PeerOf` asked, and none once that end is closed. It may since have exited and its
+  on Linux the one recorded with the user, on macOS (`LOCAL_PEERPID`) the one that last used
+  the other end's socket when `PeerOf` asked, and none once that end is closed. So on macOS
+  the user and the process can be of different processes, and even of different users; the
+  one named need not have connected or written the bytes read, nor be the only holder of the
+  socket; and on the dialling side it is the server's own only once the server has accepted,
+  which a reply from it shows. It may since have exited and its
   number gone to another, so it decides nothing by itself. `NamesProcess()`
-  says whether this system asks the kernel for it. Any other connection, a TCP one on loopback among them, is `ErrCannotSay`, never a
+  says whether this system asks the kernel for it. A program that requires a process must
+  refuse a peer with none where it is true, since on macOS a peer can bring that about by
+  closing its end. Any other connection, a TCP one on loopback among them, is `ErrCannotSay`, never a
   peer: being local is not an identity. So is a unix socket the kernel recorded no peer for, a
   datagram one or a stream one never connected. On Linux, in a user namespace whose map is not
   the whole identity (a rootless container), the overflow uid (`65534` by default) is

@@ -116,7 +116,7 @@ picks:
       - "golang.org/x/sys/windows.DLL.Handle"
       - "golang.org/x/sys/windows.Proc.Name"
       - "golang.org/x/sys/windows.Proc.Dll"
-    pattern: "SO_PEERCRED|LOCAL_PEERCRED|Getsockopt(Ucred|Xucred)\\("
+    pattern: "SO_PEERCRED|LOCAL_PEERCRED|LOCAL_PEERPID|Getsockopt(Ucred|Xucred)\\("
     sources: []
   - item: "github.com/Microsoft/go-winio v0.6.4"
     register_key: "peer-identity"

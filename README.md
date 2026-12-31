@@ -120,7 +120,8 @@ and arm64, and on macOS on Apple silicon. Intel Macs and FreeBSD are built and v
 not tested.
 
 - **Linux and macOS** have everything: activated sockets, Unix sockets of your own, and the
-  peer's user and process ID from the kernel.
+  peer's user and process ID from the kernel. The process ID means less on macOS:
+  [peer](peer/README.md) says what.
 - **Windows** listens on named pipes instead of Unix sockets, and names the peer by its account
   SID. `caller.TailscaledUID` isn't supported there.
 - **FreeBSD** reads the peer's user. **NetBSD, OpenBSD and DragonFly BSD** can't say who the
