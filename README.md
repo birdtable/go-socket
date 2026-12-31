@@ -103,7 +103,7 @@ socket itself and serves until interrupted.
 | Package | What it does |
 |---|---|
 | [`listen`](https://pkg.go.dev/github.com/birdtable/go-socket/listen) | Serves HTTP on the sockets systemd or launchd pass, or on a socket or named pipe of its own, until the context ends or it's been idle long enough. Built on [`coreos/go-systemd`](https://github.com/coreos/go-systemd) and [`bored-engineer/go-launchd`](https://github.com/bored-engineer/go-launchd) for the passed sockets, [`docker/go-connections`](https://github.com/docker/go-connections) for a socket's mode and group, [`gofrs/flock`](https://github.com/gofrs/flock) for the lock beside it, and [`Microsoft/go-winio`](https://github.com/microsoft/go-winio) for named pipes. |
-| [`peer`](https://pkg.go.dev/github.com/birdtable/go-socket/peer) | Says which user, and on Linux which process, is at the other end of a Unix socket, or which account is on a named pipe, and closes connections from anyone you don't trust. Built on [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys) for the kernel's answer, and [`Microsoft/go-winio`](https://github.com/microsoft/go-winio) for named pipes. |
+| [`peer`](https://pkg.go.dev/github.com/birdtable/go-socket/peer) | Says which user, and on Linux and macOS which process, is at the other end of a Unix socket, or which account is on a named pipe, and closes connections from anyone you don't trust. Built on [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys) for the kernel's answer, and [`Microsoft/go-winio`](https://github.com/microsoft/go-winio) for named pipes. |
 | [`dial`](https://pkg.go.dev/github.com/birdtable/go-socket/dial) | Dials a socket or named pipe on this machine, and says when nothing is serving there. `Until` waits for a service to come up, and `Client` gives an HTTP client that reaches it. Local addresses only, not the network. Built on `net`, and on Windows on `peer`'s pipe dial. |
 | [`caller`](https://pkg.go.dev/github.com/birdtable/go-socket/caller) | Reads who a front you trust, such as `tailscale serve` or a login proxy, says sent an HTTP request. It's about requests, not `runtime.Caller`'s stack frames. Built on the standard library alone. |
 | [`pipename`](https://pkg.go.dev/github.com/birdtable/go-socket/pipename) | Says whether an address is a Windows named pipe's name, for a program that makes no listener itself. It links no network package. Built on the standard library's `strings` alone. |
@@ -120,7 +120,8 @@ and arm64, and on macOS on Apple silicon. Intel Macs and FreeBSD are built and v
 not tested.
 
 - **Linux and macOS** have everything: activated sockets, Unix sockets of your own, and the
-  peer's user from the kernel. Linux also gives the peer's process ID.
+  peer's user and process ID from the kernel. The process ID means less on macOS:
+  [peer](peer/README.md) says what.
 - **Windows** listens on named pipes instead of Unix sockets, and names the peer by its account
   SID. `caller.TailscaledUID` isn't supported there.
 - **FreeBSD** reads the peer's user. **NetBSD, OpenBSD and DragonFly BSD** can't say who the

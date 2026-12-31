@@ -61,7 +61,9 @@ var errEvery = errors.New("the interval between dials must be above zero")
 //     pipe is waited for until ctx ends.
 //
 // A dial reaches whoever holds addr: on Windows any account may make a pipe of a name first, and
-// peer.PeerOf on the connection names who holds it.
+// peer.PeerOf on the connection names the account that holds it. The process it names is sure to
+// be the server's only where the server alone has made and used its listening socket (see
+// peer.Peer).
 func Local(ctx context.Context, addr string) (net.Conn, error) {
 	if err := check(addr); err != nil {
 		return nil, fmt.Errorf("dial.Local(%q): %w", addr, err)

@@ -132,3 +132,6 @@ func identityMap(b []byte, err error) bool {
 	}
 	return n == [3]uint64{0, 0, math.MaxUint32}
 }
+
+// namesProcess is NamesProcess: SO_PEERCRED gives the process.
+const namesProcess = true

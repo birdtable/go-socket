@@ -23,7 +23,10 @@ import (
 //
 // A dial reaches whoever holds addr (see Local). Each check is called, in order, with each new
 // connection before a request is sent on it, and one that fails closes the connection and fails
-// the request with its error: a check that calls peer.PeerOf may ask who holds addr.
+// the request with its error. A check that calls peer.PeerOf may ask who holds addr: it names
+// that account, and the process it names is sure to be the server's only where the server alone
+// has made and used its listening socket (see peer.Peer). A check runs before any reply, so it
+// can't wait for one.
 func Client(addr string, checks ...func(net.Conn) error) (*http.Client, error) {
 	return client(addr, 30*time.Second, checks)
 }

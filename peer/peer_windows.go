@@ -288,3 +288,6 @@ func tokenUser(t windows.Token) (string, error) {
 // pipe's handle. It is not gated by testing.Testing(), so a program that links
 // peer does not link package testing.
 var reverted atomic.Pointer[func(windows.Handle)] //nolint:gochecknoglobals // arch.ports.12: a test's seam, unexported and written only by peer's tests; PeerOf takes no options to carry it
+
+// namesProcess is NamesProcess: the process is not read here.
+const namesProcess = false

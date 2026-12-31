@@ -12,8 +12,8 @@ import (
 )
 
 // peerOf is c's peer as the kernel recorded it when that end connected
-// (LOCAL_PEERCRED, unix(4)): the user, read by xucredUser. The kernel does not
-// give the process here, so PIDKnown is false.
+// (LOCAL_PEERCRED, unix(4)): the user, read by xucredUser. The process is
+// peerPID's, which each system has in its own file.
 func peerOf(c net.Conn) (Peer, error) {
 	sc, ok := c.(syscall.Conn)
 	if !ok {
@@ -27,6 +27,7 @@ func peerOf(c net.Conn) (Peer, error) {
 		local            bool
 		cred             *unix.Xucred
 		nameErr, credErr error
+		pid              int
 	)
 	if err := raw.Control(func(fd uintptr) {
 		var sa unix.Sockaddr
@@ -36,6 +37,7 @@ func peerOf(c net.Conn) (Peer, error) {
 			return
 		}
 		cred, credErr = unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
+		pid = peerPID(int(fd))
 	}); err != nil {
 		return Peer{}, err
 	}
@@ -51,7 +53,7 @@ func peerOf(c net.Conn) (Peer, error) {
 	if err != nil {
 		return Peer{}, err
 	}
-	return Peer{User: Unix(uid)}, nil
+	return Peer{User: Unix(uid), PID: pid, PIDKnown: pid > 0}, nil
 }
 
 // xucredVersion is the version of struct xucred the user is read from

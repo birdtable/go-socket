@@ -10,12 +10,27 @@ import (
 )
 
 // Peer is who is at the other end of a local connection, as the kernel
-// recorded it when that end connected. User is a principal: "uid:1000" on
-// Unix (Unix), and on Windows the account's SID as Windows writes it,
-// "S-1-5-21-...-1001". PID is the process that connected, where PIDKnown says the
-// kernel gave one, on Linux alone; it may have ended since and its number gone
-// to another, so it names who connected, never who is there now, and decides
-// nothing.
+// says it. User is a principal: "uid:1000" on Unix (Unix), and on Windows the
+// account's SID as Windows writes it, "S-1-5-21-...-1001". It is recorded when
+// that end connected or, on the dialling side of a unix socket, when the
+// listener called listen. PID is the peer's process, where PIDKnown says the
+// kernel gave one, on Linux and macOS. On Linux it is recorded with User. On
+// macOS it is read as PeerOf asks: the process that last used the other end's
+// socket, and none once that end is closed. So there User and PID can belong
+// to different processes, and even to different users.
+//
+// On macOS the process named need not be the one that connected or wrote the
+// bytes read, nor the only one holding the socket: a peer may hand its end to
+// another program, which is then the one named. On the dialling side the
+// number is the server's own only once the server has accepted, which a reply
+// from it shows; before that it names whoever last used the listening socket,
+// the process that bound it, say, or launchd. That wait is macOS's alone: on
+// Linux a reply changes nothing, as the number stays that of the process that
+// called listen. On Linux and macOS alike the
+// process may have ended since and its number gone to another. So PID decides
+// nothing by itself. A program that requires a process must refuse a Peer with
+// no PIDKnown where NamesProcess is true, since on macOS the peer can bring
+// that about by closing its end.
 type Peer struct {
 	User     string
 	PID      int
@@ -50,9 +65,18 @@ func (p Peer) UID() (uint32, bool) {
 // ErrCannotSay off Windows. It wraps errors.ErrUnsupported.
 var ErrCannotSay = fmt.Errorf("the peer of this connection cannot be read here: %w", errors.ErrUnsupported)
 
+// NamesProcess says whether PeerOf on this system asks the kernel for the
+// peer's process: true on Linux and macOS. Where it is true, a Peer with no
+// PIDKnown is one the kernel gave no process for, never a system that cannot,
+// and a program that requires a process must refuse it. True is no promise
+// that the process named connected or wrote anything, that it alone holds the
+// socket, or that its number is still its own: see Peer.
+func NamesProcess() bool { return namesProcess }
+
 // PeerOf is the peer at the other end of c, a unix socket, as the kernel
-// recorded it when that end connected: SO_PEERCRED on Linux, LOCAL_PEERCRED on
-// macOS and FreeBSD. Any other connection, a TCP one on loopback among them,
+// says it: SO_PEERCRED on Linux, LOCAL_PEERCRED on macOS and FreeBSD, and on
+// macOS LOCAL_PEERPID for the process. When each is recorded is Peer's to
+// say. Any other connection, a TCP one on loopback among them,
 // is ErrCannotSay and never a peer: being local is not an identity. On Windows
 // c is a named pipe's, from ListenPipe or DialPipe: on the listener's side the
 // client's account, read from its token by impersonating it on a thread of its
