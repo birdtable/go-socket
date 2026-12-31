@@ -1,3 +1,0 @@
-kind: Added
-body: "peer: on macOS PeerOf now gives the peer's process (PID, with PIDKnown), from LOCAL_PEERPID: the process that last used the other end's socket when PeerOf asked, and none once that end is closed. On the dialling side it is the server's own only once the server has accepted, which a reply from it shows. A program that took PIDKnown to mean Linux now reads it true on macOS too. peer.NamesProcess() says whether this system asks the kernel for the process; where it does, a program that requires a process must refuse a peer with none."
-time: 2026-12-31T08:20:00Z
